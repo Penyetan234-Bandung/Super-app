@@ -20,7 +20,7 @@ import {
   initializeFirestore,
   setLogLevel,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { firebaseConfig } from './firebaseConfig';
 import { testFirestoreRestReachable } from '../services/firestoreRest';
 
 const app =
@@ -32,7 +32,7 @@ export const db = initializeFirestore(
     experimentalForceLongPolling: true,
     ignoreUndefinedProperties: true,
   },
-  firebaseConfig.firestoreDatabaseId
+  firebaseConfig.firestoreDatabaseId || '(default)'
 );
 export const auth = getAuth(app);
 auth.languageCode = 'id';

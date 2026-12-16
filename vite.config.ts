@@ -7,6 +7,35 @@ import {defineConfig} from 'vite';
 export default defineConfig(() => {
   return {
     plugins: [
+      {
+        name: 'virtual-firebase-local-config',
+        resolveId(id: string) {
+          if (id === 'virtual:firebase-local-config') {
+            return '\0virtual:firebase-local-config';
+          }
+          return undefined;
+        },
+        load(id: string) {
+          if (id === '\0virtual:firebase-local-config') {
+            const localConfigPath = path.resolve(
+              __dirname,
+              'firebase-applet-config.json'
+            );
+            if (fs.existsSync(localConfigPath)) {
+              try {
+                const parsed = JSON.parse(
+                  fs.readFileSync(localConfigPath, 'utf-8')
+                );
+                return `export default ${JSON.stringify(parsed)};`;
+              } catch {
+                return 'export default {};';
+              }
+            }
+            return 'export default {};';
+          }
+          return undefined;
+        },
+      },
       react(),
       tailwindcss(),
       // Copies src/assets into dist/ so root-relative URLs like

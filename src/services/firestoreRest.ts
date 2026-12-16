@@ -1,5 +1,5 @@
 import { User } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { firebaseConfig } from '../lib/firebaseConfig';
 
 const DB_ROOT = `projects/${firebaseConfig.projectId}/databases/${firebaseConfig.firestoreDatabaseId}/documents`;
 const REST_BASE = `https://firestore.googleapis.com/v1/${DB_ROOT}`;
