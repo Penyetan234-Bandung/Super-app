@@ -420,6 +420,7 @@ export function hydrateHppNaskotPackages(
     return {
       ...pkg,
       items: pkg.items.map((row) => {
+        if (row.hasCustomSource) return row;
         const dRow = defRowMap.get(row.id);
         if (!dRow) return row;
         return {

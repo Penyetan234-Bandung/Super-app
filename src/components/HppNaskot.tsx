@@ -1,15 +1,19 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeftRight,
   Calendar,
+  Check,
   Download,
+  Link2,
   Plus,
   RefreshCw,
   RotateCcw,
   Search,
   Trash2,
+  Unlink,
   X,
 } from 'lucide-react';
-import { formatMonthLabel } from '../data/catalog';
+import { createBlankSheet, formatMonthLabel } from '../data/catalog';
 import { createInitialHppNaskotPackages } from '../data/hppNaskotCatalog';
 import {
   DailyShoppingSheet,
@@ -65,6 +69,46 @@ type NaskotFilter =
 
 type NaskotViewMode = 'cards' | 'comparison';
 
+type PickerSourceCategory =
+  | 'hpp_lauk'
+  | 'hpp_sambal'
+  | 'hpp_sayuran'
+  | 'harga_belanja';
+
+interface LinkedIngredientOption {
+  key: string;
+  category: PickerSourceCategory;
+  categoryLabel: string;
+  name: string;
+  unit: string;
+  basePrice: number;
+  preGasPrice?: number;
+  supportsPreGas: boolean;
+  supportsDivisor: boolean;
+  sourceNote: string;
+  linkPatch: Pick<
+    NaskotItemRow,
+    | 'linkedHppSambalId'
+    | 'linkedLalapan'
+    | 'linkedShoppingItemId'
+    | 'linkedByNameLookup'
+    | 'linkedHppLaukId'
+    | 'linkedHppBatchGroup'
+    | 'linkedHppSayuranId'
+  >;
+}
+
+const PICKER_CATEGORY_TABS: Array<{
+  id: 'all' | PickerSourceCategory;
+  label: string;
+}> = [
+  { id: 'all', label: 'Semua' },
+  { id: 'hpp_lauk', label: 'HPP Lauk' },
+  { id: 'hpp_sambal', label: 'Sambal & Nasi' },
+  { id: 'hpp_sayuran', label: 'HPP Sayuran' },
+  { id: 'harga_belanja', label: 'Daftar Harga & Belanja' },
+];
+
 export interface ComputedNaskotRow {
   row: NaskotItemRow;
   effectivePrice: number;
@@ -103,6 +147,49 @@ const VARIANT_LABELS: Record<NaskotVariant, string> = {
   reguler: 'Naskot Reguler',
   hemat: 'NK Hemat',
 };
+
+function formatOptionDisplayName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  const upperRatio =
+    trimmed.replace(/[^A-Z]/g, '').length /
+    Math.max(1, trimmed.replace(/[^a-zA-Z]/g, '').length);
+  if (upperRatio > 0.7) {
+    return trimmed
+      .toLowerCase()
+      .replace(/(^|\s|[(/])\S/g, (m) => m.toUpperCase());
+  }
+  return trimmed;
+}
+
+function isRowLinkedToOption(
+  row: NaskotItemRow,
+  opt: LinkedIngredientOption
+): boolean {
+  if (opt.linkPatch.linkedLalapan) return Boolean(row.linkedLalapan);
+  if (opt.linkPatch.linkedHppBatchGroup) {
+    return row.linkedHppBatchGroup === opt.linkPatch.linkedHppBatchGroup;
+  }
+  if (opt.linkPatch.linkedHppLaukId) {
+    return row.linkedHppLaukId === opt.linkPatch.linkedHppLaukId;
+  }
+  if (opt.linkPatch.linkedHppSambalId) {
+    return row.linkedHppSambalId === opt.linkPatch.linkedHppSambalId;
+  }
+  if (opt.linkPatch.linkedHppSayuranId) {
+    return row.linkedHppSayuranId === opt.linkPatch.linkedHppSayuranId;
+  }
+  if (opt.linkPatch.linkedShoppingItemId) {
+    return row.linkedShoppingItemId === opt.linkPatch.linkedShoppingItemId;
+  }
+  if (opt.linkPatch.linkedByNameLookup) {
+    return (
+      Boolean(row.linkedByNameLookup) &&
+      row.name.trim().toLowerCase() === opt.name.trim().toLowerCase()
+    );
+  }
+  return false;
+}
 
 function formatFoodCostPct(pct: number): string {
   return `${pct.toFixed(2).replace('.', ',')}%`;
@@ -216,8 +303,13 @@ export function computeNaskotPackages(
         sourceKind = 'manual';
       } else if (syncLiveSources) {
         if (row.linkedLalapan) {
-          if (lalapan.totalLalapanPerPorsi > 0) {
-            effectivePrice = lalapan.totalLalapanPerPorsi;
+          const div =
+            row.linkedScaleDivisor && row.linkedScaleDivisor > 0
+              ? row.linkedScaleDivisor
+              : 1;
+          const liveCost = Math.round(lalapan.totalLalapanPerPorsi / div);
+          if (liveCost > 0) {
+            effectivePrice = liveCost;
             sourceKind = 'lalapan';
           }
         } else if (row.linkedHppSambalId) {
@@ -225,9 +317,14 @@ export function computeNaskotPackages(
           if (linked) {
             const yieldP =
               linked.recipe.yieldPortions > 0 ? linked.recipe.yieldPortions : 1;
-            const liveUnitCost = row.linkedRawPreGas
-              ? Math.round(linked.subtotalIngredients / yieldP)
+            const baseUnit = row.linkedRawPreGas
+              ? linked.subtotalIngredients / yieldP
               : linked.hppPerPorsi;
+            const div =
+              row.linkedScaleDivisor && row.linkedScaleDivisor > 0
+                ? row.linkedScaleDivisor
+                : 1;
+            const liveUnitCost = Math.round(baseUnit / div);
             if (liveUnitCost > 0) {
               effectivePrice = liveUnitCost;
               sourceKind = 'hpp_sambal';
@@ -237,11 +334,10 @@ export function computeNaskotPackages(
           const batch = laukBatchById.get(row.linkedHppBatchGroup)!;
           const baseVal = batch.avgRaw + batch.olesCost;
           const div =
-            row.linkedScaleDivisor && row.linkedScaleDivisor > 0
+            (row.linkedRawPreGas ? 1.3 : 1) *
+            (row.linkedScaleDivisor && row.linkedScaleDivisor > 0
               ? row.linkedScaleDivisor
-              : row.linkedRawPreGas
-                ? 1.3
-                : 1;
+              : 1);
           const liveCost = Math.round(baseVal / div);
           if (liveCost > 0) {
             effectivePrice = liveCost;
@@ -250,11 +346,10 @@ export function computeNaskotPackages(
         } else if (row.linkedHppLaukId && laukRecipeById.has(row.linkedHppLaukId)) {
           const linked = laukRecipeById.get(row.linkedHppLaukId)!;
           const div =
-            row.linkedScaleDivisor && row.linkedScaleDivisor > 0
+            (row.linkedRawPreGas ? 1.3 : 1) *
+            (row.linkedScaleDivisor && row.linkedScaleDivisor > 0
               ? row.linkedScaleDivisor
-              : row.linkedRawPreGas
-                ? 1.3
-                : 1;
+              : 1);
           const liveCost = Math.round(linked.finalPerPorsiRaw / div);
           if (liveCost > 0) {
             effectivePrice = liveCost;
@@ -274,7 +369,11 @@ export function computeNaskotPackages(
             effectivePrice = liveCost;
             sourceKind = 'hpp_sayuran';
           }
-        } else if (row.linkedShoppingItemId || pkg.isCustom) {
+        } else if (
+          row.linkedShoppingItemId ||
+          row.linkedByNameLookup ||
+          (pkg.isCustom && !row.hasCustomSource)
+        ) {
           const liveMatch = lookupLatestPrice(latestPrices, {
             linkedShoppingItemId: row.linkedShoppingItemId,
             name: row.name,
@@ -427,6 +526,242 @@ export const HppNaskot: React.FC<HppNaskotProps> = ({
   const [newCookMethod, setNewCookMethod] = useState<NaskotCookMethod>('goreng');
   const [newSellingPrice, setNewSellingPrice] = useState('30000');
 
+  const [pickerTarget, setPickerTarget] = useState<{
+    pkgId: string;
+    rowId: string | null;
+  } | null>(null);
+  const [pickerSearch, setPickerSearch] = useState('');
+  const [pickerCategory, setPickerCategory] = useState<
+    'all' | PickerSourceCategory
+  >('all');
+  const [pickerDivisor, setPickerDivisor] = useState('1');
+  const [pickerPreGas, setPickerPreGas] = useState(false);
+
+  const linkedIngredientOptions = useMemo<LinkedIngredientOption[]>(() => {
+    const options: LinkedIngredientOption[] = [];
+
+    const latestPrices = buildLatestIngredientPriceMap(
+      monthKey,
+      sheets,
+      monthlyStockStore,
+      daftarHargaItems
+    );
+
+    const { computed: computedSambal } = computeHppRecipes(
+      hppSambalData.recipes,
+      monthKey,
+      sheets,
+      monthlyStockStore,
+      true,
+      daftarHargaItems
+    );
+
+    const lalapan = computeLalapanAndRataSambal(
+      hppSambalData,
+      monthKey,
+      sheets,
+      monthlyStockStore,
+      true,
+      computedSambal,
+      daftarHargaItems
+    );
+
+    const laukComputed = hppLaukData
+      ? computeHppLauk(
+          hppLaukData,
+          hppSambalData,
+          monthKey,
+          sheets,
+          monthlyStockStore,
+          true,
+          daftarHargaItems
+        )
+      : null;
+
+    const externalSayuranSubMap = buildSayuranExternalSubRecipeMap(
+      hppLaukData,
+      hppSambalData,
+      monthKey,
+      sheets,
+      monthlyStockStore,
+      true,
+      daftarHargaItems
+    );
+    const computedSayuran = hppSayuranRecipes
+      ? computeHppRecipes(
+          hppSayuranRecipes,
+          monthKey,
+          sheets,
+          monthlyStockStore,
+          true,
+          daftarHargaItems,
+          externalSayuranSubMap
+        ).computed
+      : [];
+
+    if (laukComputed) {
+      for (const batch of laukComputed.batchSummaries) {
+        const baseVal = batch.avgRaw + batch.olesCost;
+        options.push({
+          key: `batch_${batch.id}`,
+          category: 'hpp_lauk',
+          categoryLabel: 'HPP Lauk (Batch)',
+          name: `${formatOptionDisplayName(batch.title)}`,
+          unit: 'porsi',
+          basePrice: Math.round(baseVal),
+          preGasPrice: Math.round(baseVal / 1.3),
+          supportsPreGas: true,
+          supportsDivisor: true,
+          sourceNote: 'Rata-rata batch HPP Lauk',
+          linkPatch: { linkedHppBatchGroup: batch.id },
+        });
+      }
+      for (const c of laukComputed.computed) {
+        options.push({
+          key: `lauk_${c.recipe.id}`,
+          category: 'hpp_lauk',
+          categoryLabel: 'HPP Lauk',
+          name: formatOptionDisplayName(c.recipe.name),
+          unit: 'porsi',
+          basePrice: Math.round(c.finalPerPorsiRaw),
+          preGasPrice: Math.round(c.finalPerPorsiRaw / 1.3),
+          supportsPreGas: true,
+          supportsDivisor: true,
+          sourceNote: 'Resep HPP Lauk',
+          linkPatch: { linkedHppLaukId: c.recipe.id },
+        });
+      }
+    }
+
+    options.push({
+      key: 'lalapan_all',
+      category: 'hpp_sambal',
+      categoryLabel: 'HPP Lalapan',
+      name: 'Lalapan',
+      unit: 'porsi',
+      basePrice: Math.round(lalapan.totalLalapanPerPorsi),
+      supportsPreGas: false,
+      supportsDivisor: true,
+      sourceNote: 'Otomatis dari HPP Lalapan',
+      linkPatch: { linkedLalapan: true },
+    });
+
+    for (const c of computedSambal) {
+      const yieldP = c.recipe.yieldPortions > 0 ? c.recipe.yieldPortions : 1;
+      options.push({
+        key: `sambal_${c.recipe.id}`,
+        category: 'hpp_sambal',
+        categoryLabel: 'HPP Sambal & Nasi',
+        name: formatOptionDisplayName(c.recipe.name),
+        unit: 'porsi',
+        basePrice: Math.round(c.hppPerPorsi),
+        preGasPrice: Math.round(c.subtotalIngredients / yieldP),
+        supportsPreGas: true,
+        supportsDivisor: true,
+        sourceNote: 'Resep HPP Sambal & Nasi',
+        linkPatch: { linkedHppSambalId: c.recipe.id },
+      });
+    }
+
+    for (const c of computedSayuran) {
+      options.push({
+        key: `sayuran_${c.recipe.id}`,
+        category: 'hpp_sayuran',
+        categoryLabel: 'HPP Sayuran',
+        name: formatOptionDisplayName(c.recipe.name),
+        unit: 'porsi',
+        basePrice: Math.round(c.hppPerPorsiRaw),
+        supportsPreGas: false,
+        supportsDivisor: true,
+        sourceNote: 'Resep HPP Sayuran',
+        linkPatch: { linkedHppSayuranId: c.recipe.id },
+      });
+    }
+
+    const seenShoppingIds = new Set<string>();
+    const seenNormalizedNames = new Set<string>();
+
+    for (const dh of daftarHargaItems) {
+      const live = lookupLatestPrice(latestPrices, {
+        linkedShoppingItemId: dh.linkedItemId,
+        name: dh.name,
+        unit: dh.unit,
+      });
+      const resolvedPrice =
+        live?.price ??
+        (dh.hargaOverride !== null && dh.hargaOverride !== undefined
+          ? dh.hargaOverride
+          : dh.harga);
+      if (dh.linkedItemId) seenShoppingIds.add(dh.linkedItemId);
+      seenNormalizedNames.add(dh.name.trim().toLowerCase());
+      options.push({
+        key: `dh_${dh.id}`,
+        category: 'harga_belanja',
+        categoryLabel:
+          live?.source === 'belanja'
+            ? `Belanja (${live.dateLabel ?? 'Terkini'})`
+            : live?.source === 'monitoring'
+              ? 'Monitoring Bulanan'
+              : 'Daftar Harga',
+        name: formatOptionDisplayName(dh.name),
+        unit: dh.unit || 'pcs',
+        basePrice: Math.round(resolvedPrice),
+        supportsPreGas: false,
+        supportsDivisor: true,
+        sourceNote: dh.linkedItemId
+          ? 'Terhubung Belanja & Daftar Harga'
+          : 'Terhubung Daftar Harga Bahan Baku',
+        linkPatch: dh.linkedItemId
+          ? { linkedShoppingItemId: dh.linkedItemId }
+          : { linkedByNameLookup: true },
+      });
+    }
+
+    const catalogItems =
+      sheets.length > 0 ? sheets[0].items : createBlankSheet('').items;
+    for (const sItem of catalogItems) {
+      if (seenShoppingIds.has(sItem.id)) continue;
+      const normName = sItem.name.trim().toLowerCase();
+      if (!normName || seenNormalizedNames.has(normName)) continue;
+      seenShoppingIds.add(sItem.id);
+      seenNormalizedNames.add(normName);
+
+      const live = lookupLatestPrice(latestPrices, {
+        linkedShoppingItemId: sItem.id,
+        name: sItem.name,
+        unit: sItem.unit,
+      });
+
+      options.push({
+        key: `shop_${sItem.id}`,
+        category: 'harga_belanja',
+        categoryLabel:
+          live?.source === 'belanja'
+            ? `Belanja (${live.dateLabel ?? 'Terkini'})`
+            : live?.source === 'monitoring'
+              ? 'Monitoring Bulanan'
+              : 'Katalog Belanja',
+        name: formatOptionDisplayName(sItem.name),
+        unit: sItem.unit || 'pcs',
+        basePrice: Math.round(live?.price ?? 0),
+        supportsPreGas: false,
+        supportsDivisor: true,
+        sourceNote: 'Terhubung Belanja Harian / Monitoring',
+        linkPatch: { linkedShoppingItemId: sItem.id },
+      });
+    }
+
+    return options;
+  }, [
+    monthKey,
+    sheets,
+    monthlyStockStore,
+    daftarHargaItems,
+    hppSambalData,
+    hppLaukData,
+    hppSayuranRecipes,
+  ]);
+
   const computedPackages = useMemo(
     () =>
       computeNaskotPackages(
@@ -550,12 +885,110 @@ export const HppNaskot: React.FC<HppNaskotProps> = ({
       qty: 1,
       defaultPrice: 0,
       priceOverride: null,
+      hasCustomSource: true,
     };
     onUpdatePackages((prev) =>
       prev.map((pkg) =>
         pkg.id === pkgId ? { ...pkg, items: [...pkg.items, newRow] } : pkg
       )
     );
+  };
+
+  const handleOpenPicker = (pkg: NaskotPackage, row?: NaskotItemRow) => {
+    setPickerTarget({ pkgId: pkg.id, rowId: row ? row.id : null });
+    setPickerSearch('');
+    if (row?.linkedHppLaukId || row?.linkedHppBatchGroup) {
+      setPickerCategory('hpp_lauk');
+    } else if (row?.linkedHppSambalId || row?.linkedLalapan) {
+      setPickerCategory('hpp_sambal');
+    } else if (row?.linkedHppSayuranId) {
+      setPickerCategory('hpp_sayuran');
+    } else if (row?.linkedShoppingItemId || row?.linkedByNameLookup) {
+      setPickerCategory('harga_belanja');
+    } else {
+      setPickerCategory('all');
+    }
+    setPickerDivisor(
+      row?.linkedScaleDivisor && row.linkedScaleDivisor > 0
+        ? String(row.linkedScaleDivisor)
+        : '1'
+    );
+    setPickerPreGas(
+      row ? Boolean(row.linkedRawPreGas) : pkg.variant === 'hemat'
+    );
+  };
+
+  const handleApplyLinkedOption = (opt: LinkedIngredientOption) => {
+    if (!pickerTarget) return;
+    const rawDiv = parseDecimalInput(pickerDivisor);
+    const divisor = opt.supportsDivisor && rawDiv > 0 ? rawDiv : 1;
+    const usePreGas = opt.supportsPreGas && pickerPreGas;
+    const rawPrice =
+      usePreGas && opt.preGasPrice !== undefined ? opt.preGasPrice : opt.basePrice;
+    const computedPrice = Math.round(rawPrice / divisor);
+
+    const sourceFields: Partial<NaskotItemRow> = {
+      name: opt.name,
+      unit: opt.unit,
+      defaultPrice: computedPrice,
+      priceOverride: null,
+      linkedHppSambalId: opt.linkPatch.linkedHppSambalId,
+      linkedLalapan: opt.linkPatch.linkedLalapan,
+      linkedShoppingItemId: opt.linkPatch.linkedShoppingItemId,
+      linkedByNameLookup: opt.linkPatch.linkedByNameLookup,
+      linkedHppLaukId: opt.linkPatch.linkedHppLaukId,
+      linkedHppBatchGroup: opt.linkPatch.linkedHppBatchGroup,
+      linkedHppSayuranId: opt.linkPatch.linkedHppSayuranId,
+      linkedRawPreGas: usePreGas || undefined,
+      linkedScaleDivisor: divisor !== 1 ? divisor : undefined,
+      hasCustomSource: true,
+    };
+
+    if (pickerTarget.rowId) {
+      handleUpdateItemRow(pickerTarget.pkgId, pickerTarget.rowId, sourceFields);
+    } else {
+      const newRow: NaskotItemRow = {
+        id: `nk_row_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: opt.name,
+        unit: opt.unit,
+        qty: 1,
+        defaultPrice: computedPrice,
+        priceOverride: null,
+        ...sourceFields,
+      };
+      onUpdatePackages((prev) =>
+        prev.map((pkg) =>
+          pkg.id === pickerTarget.pkgId
+            ? { ...pkg, items: [...pkg.items, newRow] }
+            : pkg
+        )
+      );
+    }
+
+    setPickerTarget(null);
+  };
+
+  const handleUnlinkRow = () => {
+    if (!pickerTarget?.rowId) return;
+    const compPkg = computedPackages.find((c) => c.pkg.id === pickerTarget.pkgId);
+    const compRow = compPkg?.items.find((i) => i.row.id === pickerTarget.rowId);
+    const currentPrice = compRow ? Math.round(compRow.effectivePrice) : 0;
+
+    handleUpdateItemRow(pickerTarget.pkgId, pickerTarget.rowId, {
+      linkedHppSambalId: undefined,
+      linkedLalapan: undefined,
+      linkedShoppingItemId: undefined,
+      linkedByNameLookup: undefined,
+      linkedHppLaukId: undefined,
+      linkedHppBatchGroup: undefined,
+      linkedHppSayuranId: undefined,
+      linkedRawPreGas: undefined,
+      linkedScaleDivisor: undefined,
+      hasCustomSource: true,
+      defaultPrice: currentPrice,
+      priceOverride: currentPrice,
+    });
+    setPickerTarget(null);
   };
 
   const handleRemoveItemRow = (pkgId: string, rowId: string) => {
@@ -716,7 +1149,9 @@ export const HppNaskot: React.FC<HppNaskotProps> = ({
             row.linkedHppLaukId ||
             row.linkedHppBatchGroup ||
             row.linkedHppSayuranId ||
-            (!row.linkedShoppingItemId && !pkg.isCustom)
+            (!row.linkedShoppingItemId &&
+              !row.linkedByNameLookup &&
+              !(pkg.isCustom && !row.hasCustomSource))
           ) {
             return row;
           }
@@ -1304,44 +1739,83 @@ export const HppNaskot: React.FC<HppNaskotProps> = ({
                                 }
                                 className="w-full min-w-[120px] text-xs font-medium text-slate-800 bg-transparent border border-transparent hover:border-slate-200 focus:border-teal-600 focus:bg-white rounded px-1 py-0.5 outline-none"
                               />
-                              {item.sourceKind === 'hpp_sambal' && (
-                                <span className="block px-1 text-[10px] font-medium text-teal-700">
-                                  Terhubung HPP Sambal &amp; Nasi
-                                </span>
-                              )}
-                              {item.sourceKind === 'hpp_lauk' && (
-                                <span className="block px-1 text-[10px] font-medium text-teal-700">
-                                  Terhubung HPP Lauk
-                                </span>
-                              )}
-                              {item.sourceKind === 'hpp_sayuran' && (
-                                <span className="block px-1 text-[10px] font-medium text-teal-700">
-                                  Terhubung HPP Sayuran
-                                </span>
-                              )}
-                              {item.sourceKind === 'lalapan' && (
-                                <span className="block px-1 text-[10px] font-medium text-teal-700">
-                                  Terhubung HPP Lalapan
-                                </span>
-                              )}
-                              {item.sourceKind === 'belanja' && (
-                                <span className="block px-1 text-[10px] font-medium text-sky-700">
-                                  Dari Belanja Harian
-                                  {item.sourceDateLabel
-                                    ? ` (${item.sourceDateLabel})`
-                                    : ''}
-                                </span>
-                              )}
-                              {item.sourceKind === 'daftar_harga' && (
-                                <span className="block px-1 text-[10px] font-medium text-sky-700">
-                                  Dari Daftar Harga Bahan Baku
-                                </span>
-                              )}
-                              {item.sourceKind === 'monitoring' && (
-                                <span className="block px-1 text-[10px] font-medium text-sky-700">
-                                  Dari Monitoring Bulanan
-                                </span>
-                              )}
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 px-1 mt-0.5">
+                                {item.sourceKind === 'hpp_sambal' && (
+                                  <span className="text-[10px] font-medium text-teal-700">
+                                    Terhubung HPP Sambal &amp; Nasi
+                                  </span>
+                                )}
+                                {item.sourceKind === 'hpp_lauk' && (
+                                  <span className="text-[10px] font-medium text-teal-700">
+                                    Terhubung HPP Lauk
+                                  </span>
+                                )}
+                                {item.sourceKind === 'hpp_sayuran' && (
+                                  <span className="text-[10px] font-medium text-teal-700">
+                                    Terhubung HPP Sayuran
+                                  </span>
+                                )}
+                                {item.sourceKind === 'lalapan' && (
+                                  <span className="text-[10px] font-medium text-teal-700">
+                                    Terhubung HPP Lalapan
+                                  </span>
+                                )}
+                                {item.sourceKind === 'belanja' && (
+                                  <span className="text-[10px] font-medium text-sky-700">
+                                    Dari Belanja Harian
+                                    {item.sourceDateLabel
+                                      ? ` (${item.sourceDateLabel})`
+                                      : ''}
+                                  </span>
+                                )}
+                                {item.sourceKind === 'daftar_harga' && (
+                                  <span className="text-[10px] font-medium text-sky-700">
+                                    Dari Daftar Harga Bahan Baku
+                                  </span>
+                                )}
+                                {item.sourceKind === 'monitoring' && (
+                                  <span className="text-[10px] font-medium text-sky-700">
+                                    Dari Monitoring Bulanan
+                                  </span>
+                                )}
+                                {(item.sourceKind === 'standar' ||
+                                  item.sourceKind === 'manual') && (
+                                  <span className="text-[10px] font-medium text-slate-400">
+                                    {item.sourceKind === 'manual'
+                                      ? 'Harga Manual'
+                                      : 'Harga Standar'}
+                                  </span>
+                                )}
+                                {item.row.linkedScaleDivisor &&
+                                  item.row.linkedScaleDivisor > 1 && (
+                                    <span className="text-[10px] font-mono text-slate-500">
+                                      (÷{formatRecipeQty(item.row.linkedScaleDivisor)})
+                                    </span>
+                                  )}
+                                {item.row.linkedRawPreGas && (
+                                  <span className="text-[10px] font-medium text-indigo-600">
+                                    (Pre-Gas)
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenPicker(pkg, item.row)}
+                                  title="Ganti bahan baku dari HPP / Daftar Harga / Belanja"
+                                  className="inline-flex items-center gap-1 text-[10px] font-semibold text-slate-500 hover:text-teal-700 hover:underline transition-colors"
+                                >
+                                  {isFromRecipe || isFromExternal ? (
+                                    <>
+                                      <ArrowLeftRight className="w-2.5 h-2.5" />
+                                      <span>Ganti bahan</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Link2 className="w-2.5 h-2.5" />
+                                      <span>Hubungkan</span>
+                                    </>
+                                  )}
+                                </button>
+                              </div>
                             </td>
                             <td className="py-1.5 px-2 text-center">
                               <input
@@ -1516,17 +1990,27 @@ export const HppNaskot: React.FC<HppNaskotProps> = ({
                 </div>
 
                 {/* Card Bottom Action */}
-                <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleAddItemRow(pkg.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 hover:bg-teal-50 rounded transition-colors"
-                  >
-                    <Plus className="w-3 h-3" />
-                    Tambah Komponen
-                  </button>
+                <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPicker(pkg)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-teal-700 bg-teal-50 hover:bg-teal-100 border border-teal-200 rounded transition-colors"
+                    >
+                      <Link2 className="w-3 h-3" />
+                      Tambah Bahan Terhubung
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleAddItemRow(pkg.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-200/70 rounded transition-colors"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Baris Manual
+                    </button>
+                  </div>
                   <span className="text-[11px] text-slate-400">
-                    Klik nominal Harga / Jual untuk simulasi
+                    Klik Ganti bahan atau Harga untuk simulasi
                   </span>
                 </div>
               </article>
@@ -1534,6 +2018,262 @@ export const HppNaskot: React.FC<HppNaskotProps> = ({
           })}
         </section>
       )}
+
+      {/* Linked Ingredient Picker Modal */}
+      {pickerTarget &&
+        (() => {
+          const activePkg = packages.find((p) => p.id === pickerTarget.pkgId);
+          const editingRow = pickerTarget.rowId
+            ? activePkg?.items.find((r) => r.id === pickerTarget.rowId)
+            : undefined;
+          const hasExistingLink = Boolean(
+            editingRow &&
+              (editingRow.linkedHppLaukId ||
+                editingRow.linkedHppBatchGroup ||
+                editingRow.linkedHppSambalId ||
+                editingRow.linkedLalapan ||
+                editingRow.linkedHppSayuranId ||
+                editingRow.linkedShoppingItemId ||
+                editingRow.linkedByNameLookup)
+          );
+          const parsedDiv = parseDecimalInput(pickerDivisor);
+          const activeDivisor = parsedDiv > 0 ? parsedDiv : 1;
+          const q = pickerSearch.trim().toLowerCase();
+
+          const matchingOptions = linkedIngredientOptions.filter((opt) => {
+            if (pickerCategory !== 'all' && opt.category !== pickerCategory) {
+              return false;
+            }
+            if (q) {
+              return (
+                opt.name.toLowerCase().includes(q) ||
+                opt.categoryLabel.toLowerCase().includes(q) ||
+                opt.sourceNote.toLowerCase().includes(q)
+              );
+            }
+            return true;
+          });
+
+          return (
+            <div
+              className="fixed inset-0 z-50 bg-slate-950/55 backdrop-blur-[1px] flex items-center justify-center p-3 sm:p-4"
+              onClick={() => setPickerTarget(null)}
+            >
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Pilih Bahan Baku Terhubung"
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-2xl bg-white border border-slate-300 rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]"
+              >
+                {/* Modal Header */}
+                <div className="bg-[#1e293b] text-white px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-bold truncate">
+                      {editingRow
+                        ? `Ganti Bahan Baku — ${editingRow.name}`
+                        : 'Tambah Bahan Baku Terhubung'}
+                    </h2>
+                    <p className="text-[11px] text-slate-300 truncate mt-0.5">
+                      {activePkg?.name} · Harga otomatis mengikuti perubahan
+                      HPP Lauk, Sambal, Sayuran, Daftar Harga &amp; Belanja
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPickerTarget(null)}
+                    aria-label="Tutup pilihan bahan baku"
+                    className="p-1 text-slate-300 hover:text-white rounded"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Search, Category Filter & Divisor/Pre-gas Controls */}
+                <div className="p-3.5 border-b border-slate-200 bg-slate-50 space-y-2.5">
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      autoFocus
+                      value={pickerSearch}
+                      onChange={(e) => setPickerSearch(e.target.value)}
+                      placeholder="Cari lauk, sambal, sayuran, atau kemasan (mis. Tempe, Sambel, Mika)..."
+                      className="w-full min-h-[36px] pl-9 pr-8 py-1.5 text-xs bg-white border border-slate-300 rounded-lg focus:border-teal-600 outline-none"
+                    />
+                    {pickerSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setPickerSearch('')}
+                        aria-label="Hapus pencarian bahan"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {PICKER_CATEGORY_TABS.map((tab) => {
+                      const active = pickerCategory === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setPickerCategory(tab.id)}
+                          className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#1e293b] border-[#1e293b] text-white'
+                              : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px] text-slate-700">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-slate-600">
+                        Pembagi Porsi:
+                      </span>
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        aria-label="Pembagi porsi bahan"
+                        value={pickerDivisor}
+                        onChange={(e) => setPickerDivisor(e.target.value)}
+                        className="w-12 text-center font-mono text-xs bg-white border border-slate-300 rounded px-1.5 py-0.5 focus:border-teal-600 outline-none"
+                      />
+                      {['1', '2', '4', '8'].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setPickerDivisor(preset)}
+                          className={`px-1.5 py-0.5 rounded font-mono border text-[10px] font-semibold ${
+                            pickerDivisor === preset
+                              ? 'bg-teal-600 border-teal-600 text-white'
+                              : 'bg-white border-slate-300 text-slate-600 hover:bg-slate-100'
+                          }`}
+                        >
+                          {preset === '1' ? '1×' : `÷${preset}`}
+                        </button>
+                      ))}
+                    </div>
+
+                    <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        checked={pickerPreGas}
+                        onChange={(e) => setPickerPreGas(e.target.checked)}
+                        className="rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                      />
+                      <span className="font-medium text-slate-700">
+                        Mode Pre-Gas ÷1,3{' '}
+                        <span className="text-slate-400">(NK Hemat)</span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Options List */}
+                <div className="flex-1 overflow-y-auto divide-y divide-slate-200/80">
+                  {matchingOptions.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-500">
+                      Tidak ditemukan bahan baku yang cocok dengan kata kunci{' '}
+                      <strong className="text-slate-700">
+                        &ldquo;{pickerSearch}&rdquo;
+                      </strong>
+                      .
+                    </div>
+                  ) : (
+                    matchingOptions.map((opt) => {
+                      const usePreGas = opt.supportsPreGas && pickerPreGas;
+                      const rawBase =
+                        usePreGas && opt.preGasPrice !== undefined
+                          ? opt.preGasPrice
+                          : opt.basePrice;
+                      const div = opt.supportsDivisor ? activeDivisor : 1;
+                      const previewPrice = Math.round(rawBase / div);
+                      const isCurrent = editingRow
+                        ? isRowLinkedToOption(editingRow, opt)
+                        : false;
+
+                      return (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          onClick={() => handleApplyLinkedOption(opt)}
+                          className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition-colors ${
+                            isCurrent
+                              ? 'bg-teal-50/90 hover:bg-teal-100/70'
+                              : 'bg-white hover:bg-sky-50/60'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-semibold text-slate-900 truncate">
+                                {opt.name}
+                              </span>
+                              {isCurrent && (
+                                <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-teal-700 shrink-0">
+                                  <Check className="w-3 h-3" />
+                                  Aktif
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5 truncate">
+                              <span className="font-medium text-slate-600">
+                                {opt.categoryLabel}
+                              </span>{' '}
+                              · Satuan {opt.unit} · {opt.sourceNote}
+                            </div>
+                          </div>
+
+                          <div className="text-right shrink-0">
+                            <div className="font-mono text-xs font-bold tabular-nums text-slate-900">
+                              {previewPrice > 0
+                                ? formatRupiah(previewPrice)
+                                : 'Rp 0'}
+                            </div>
+                            <div className="text-[10px] text-slate-400">
+                              / {opt.unit}
+                              {div !== 1 ? ` (÷${formatRecipeQty(div)})` : ''}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+
+                {/* Modal Footer */}
+                <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    {editingRow && hasExistingLink && (
+                      <button
+                        type="button"
+                        onClick={handleUnlinkRow}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-amber-700 hover:text-amber-900 hover:bg-amber-50 border border-amber-200 rounded-lg transition-colors"
+                      >
+                        <Unlink className="w-3.5 h-3.5" />
+                        <span>Lepas Link (Harga Manual)</span>
+                      </button>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPickerTarget(null)}
+                    className="px-3.5 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-100 rounded-lg transition-colors"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </div>
   );
 };

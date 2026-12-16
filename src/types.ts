@@ -224,10 +224,12 @@ export interface NaskotItemRow {
   linkedRawPreGas?: boolean;
   linkedLalapan?: boolean;
   linkedShoppingItemId?: string;
+  linkedByNameLookup?: boolean;
   linkedHppLaukId?: string;
   linkedHppBatchGroup?: HppLaukBatchGroup;
   linkedHppSayuranId?: string;
   linkedScaleDivisor?: number;
+  hasCustomSource?: boolean;
 }
 
 export interface NaskotPackage {

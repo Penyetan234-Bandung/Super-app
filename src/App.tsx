@@ -1977,7 +1977,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex bg-[#e8eef5] text-slate-900">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#e8eef5] text-slate-900">
       {/* Mobile Sidebar Backdrop */}
       {mobileMenuOpen && (
         <div
@@ -1988,12 +1988,16 @@ export default function App() {
 
       {/* Left Dark Slate Compact Sidebar */}
       <aside
-        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen bg-[#0f172a] border-r border-slate-800 text-slate-300 flex flex-col shrink-0 transition-transform duration-200 ${
-          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        } ${sidebarOpen ? 'w-[228px]' : 'lg:hidden w-[228px]'}`}
+        className={`no-print fixed inset-y-0 left-0 z-50 w-[244px] bg-[#0f172a] border-r border-slate-800 text-slate-300 flex flex-col transition-transform duration-200 ${
+          mobileMenuOpen
+            ? 'translate-x-0'
+            : sidebarOpen
+              ? '-translate-x-full lg:translate-x-0'
+              : '-translate-x-full'
+        }`}
       >
         {/* Sidebar Brand Top */}
-        <div className="h-12 xl:h-14 px-3.5 flex items-center justify-between border-b border-slate-800 shrink-0">
+        <div className="h-10 px-3.5 flex items-center justify-between border-b border-slate-800 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -2020,7 +2024,7 @@ export default function App() {
         {/* Compact Grouped Vertical Navigation */}
         <nav
           aria-label="Menu utama"
-          className="sidebar-scroll flex-1 min-h-0 px-2.5 py-2 overflow-y-auto space-y-1.5"
+          className="sidebar-scroll flex-1 min-h-0 px-2.5 py-1 overflow-y-auto space-y-1"
         >
           {NAV_GROUPS.map((group) => {
             const groupItems = NAV_ITEMS.filter(
@@ -2031,8 +2035,8 @@ export default function App() {
             );
             if (groupItems.length === 0) return null;
             return (
-              <div key={group.id} className="space-y-0.5">
-                <div className="px-2 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+              <div key={group.id} className="space-y-px">
+                <div className="px-2 pt-0.5 pb-0 text-[9.5px] leading-3 font-semibold uppercase tracking-wider text-slate-400">
                   {group.title}
                 </div>
                 {groupItems.map(({ id, label, Icon }) => {
@@ -2059,7 +2063,7 @@ export default function App() {
                         setActiveTab(id);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full px-2.5 py-1 xl:py-1.5 rounded-lg flex items-center gap-2.5 text-left text-xs transition-colors ${
+                      className={`w-full px-2.5 py-[2.5px] rounded-md flex items-center gap-2.5 text-left text-[11.5px] leading-[15px] transition-colors ${
                         isActive
                           ? 'bg-teal-600 text-white font-semibold shadow-sm'
                           : 'text-slate-300 hover:bg-slate-800/90 hover:text-white'
@@ -2078,10 +2082,20 @@ export default function App() {
         </nav>
 
         {/* Signed-in Operator Footer */}
-        <div className="p-2.5 border-t border-slate-800 space-y-2 shrink-0 bg-[#0b1220]/70">
-          <div className="px-1">
+        <div className="px-2.5 py-2 border-t border-slate-800 space-y-1.5 shrink-0 bg-[#0b1220]/80">
+          <div className="px-0.5">
             <div className="flex items-center justify-between gap-1.5">
-              <span className="text-[11px] font-semibold text-white truncate">
+              <span
+                title={
+                  user.displayName ||
+                  (accessRole === 'pimpinan'
+                    ? 'Pimpinan'
+                    : accessRole === 'admin'
+                      ? 'Admin'
+                      : 'Operator')
+                }
+                className="text-[11px] leading-4 font-semibold text-white truncate"
+              >
                 {user.displayName ||
                   (accessRole === 'pimpinan'
                     ? 'Pimpinan'
@@ -2107,7 +2121,7 @@ export default function App() {
             </div>
             <div
               title={user.email ?? undefined}
-              className="text-[10px] text-slate-400 truncate mt-0.5"
+              className="text-[10px] leading-tight text-slate-400 truncate mt-0.5"
             >
               {user.email}
             </div>
@@ -2116,7 +2130,7 @@ export default function App() {
             <button
               type="button"
               onClick={handleDownloadJsonBackup}
-              className="px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-teal-300 hover:text-teal-200 transition-colors whitespace-nowrap"
+              className="px-2 py-1 rounded-md bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-teal-300 hover:text-teal-200 transition-colors whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
               <span>Backup</span>
@@ -2124,7 +2138,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+              className="px-2 py-1 rounded-md bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
             >
               <LogOut className="w-3.5 h-3.5 shrink-0" />
               <span>Keluar</span>
@@ -2134,7 +2148,11 @@ export default function App() {
       </aside>
 
       {/* Right Workspace Column */}
-      <div className="flex-1 min-w-0 w-full flex flex-col">
+      <div
+        className={`min-w-0 w-full min-h-screen flex flex-col print:pl-0 transition-[padding] duration-200 ${
+          sidebarOpen ? 'lg:pl-[244px]' : 'lg:pl-0'
+        }`}
+      >
         {/* Top Bar */}
         <header className="no-print sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-slate-300/80 shadow-[0_1px_2px_rgba(15,23,42,0.05)] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
