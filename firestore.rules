@@ -1,0 +1,371 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Global Security Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function hasVerifiedEmail() {
+      return isSignedIn()
+        && request.auth.token.email is string
+        && request.auth.token.email.size() >= 3
+        && request.auth.token.email.size() <= 254;
+    }
+
+    function emailToAccountId(email) {
+      return email.lower().replace('[^a-z0-9_\\-]', '_');
+    }
+
+    function isBootstrappedAdmin() {
+      return hasVerifiedEmail()
+        && request.auth.token.email.lower() == 'barokah234.hrd@gmail.com';
+    }
+
+    function accountRecordMatchesRole(data, targetRole) {
+      return data.active == true
+        && data.email == request.auth.token.email.lower()
+        && (
+          (data.keys().hasAll(['role']) && data.role in ['user', 'admin', 'pimpinan'] && data.role == targetRole) ||
+          ((!data.keys().hasAll(['role']) || !(data.role in ['user', 'admin', 'pimpinan'])) && targetRole == 'user')
+        );
+    }
+
+    function isAllowedAccountActive(email) {
+      let accountPath = /databases/$(database)/documents/allowed_accounts/$(emailToAccountId(email));
+      return exists(accountPath)
+        && get(accountPath).data.active == true
+        && get(accountPath).data.email == email.lower();
+    }
+
+    function hasAllowedAccountRecord() {
+      return hasVerifiedEmail() && isAllowedAccountActive(request.auth.token.email);
+    }
+
+    function isAllowedAccountRole(email, targetRole) {
+      let accountPath = /databases/$(database)/documents/allowed_accounts/$(emailToAccountId(email));
+      return exists(accountPath)
+        && accountRecordMatchesRole(get(accountPath).data, targetRole);
+    }
+
+    function allowedAccountRoleMatches(targetRole) {
+      return hasVerifiedEmail() && isAllowedAccountRole(request.auth.token.email, targetRole);
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin()
+        || (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)))
+        || allowedAccountRoleMatches('admin');
+    }
+
+    function isPimpinan() {
+      return allowedAccountRoleMatches('pimpinan');
+    }
+
+    function isApprovedUser() {
+      return isAdmin() || hasAllowedAccountRecord();
+    }
+
+    function isOwner(userId) {
+      return isApprovedUser() && request.auth.uid == userId;
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.role in ['user', 'admin', 'pimpinan']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonthlyWorkspace(data, userId, monthId) {
+      return data.keys().hasAll(['ownerId', 'monthKey', 'sheets', 'monthlyStock', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'ownerId', 'monthKey', 'sheets', 'monthlyStock',
+          'matangSambal', 'karyawanRusak', 'monitoringStok',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') && data.monthKey == monthId
+        && data.sheets is list && data.sheets.size() <= 35
+        && (
+          data.sheets.size() == 0 || (
+            data.sheets[0] is map
+            && data.sheets[0].dateISO is string
+            && data.sheets[0].dateISO.size() <= 20
+            && data.sheets[0].items is list
+            && data.sheets[0].items.size() <= 400
+          )
+        )
+        && data.monthlyStock is map
+        && (!data.keys().hasAny(['matangSambal']) || data.matangSambal == null || data.matangSambal is map)
+        && (!data.keys().hasAny(['karyawanRusak']) || data.karyawanRusak == null || data.karyawanRusak is map)
+        && (!data.keys().hasAny(['monitoringStok']) || data.monitoringStok == null || data.monitoringStok is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorkspaceConfig(data, userId, configId) {
+      return data.keys().hasAll(['ownerId', 'configType', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'configType', 'data', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
+        && data.configType is string && data.configType.size() >= 1 && data.configType.size() <= 40
+        && data.configType in ['daftar_harga', 'hpp_sayuran', 'hpp_sambal', 'hpp_lauk', 'hpp_naskot', 'sync_meta']
+        && data.configType == configId
+        && data.data is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdminGrant(data) {
+      return data.keys().hasAll(['email', 'createdAt'])
+        && data.keys().hasOnly(['email', 'createdAt'])
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAllowedAccount(data, accountId) {
+      return data.keys().hasAll(['email', 'label', 'role', 'active', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['email', 'label', 'role', 'active', 'addedBy', 'createdAt', 'updatedAt'])
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.email == data.email.lower()
+        && emailToAccountId(data.email) == accountId
+        && data.label is string
+        && data.label.size() <= 120
+        && data.role in ['user', 'admin', 'pimpinan']
+        && data.active is bool
+        && data.addedBy is string
+        && data.addedBy.size() >= 1
+        && data.addedBy.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPimpinanPayrollMonth(data, monthId) {
+      return data.keys().hasAll([
+          'monthKey', 'updatedByUid', 'updatedByEmail',
+          'employees', 'slipMeta', 'jurnalSettings', 'absensi',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'monthKey', 'updatedByUid', 'updatedByEmail',
+          'employees', 'slipMeta', 'jurnalSettings', 'absensi',
+          'createdAt', 'updatedAt'
+        ])
+        && data.monthKey is string
+        && data.monthKey.size() == 7
+        && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.monthKey == monthId
+        && data.updatedByUid is string
+        && data.updatedByUid.size() >= 1
+        && data.updatedByUid.size() <= 128
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByEmail is string
+        && data.updatedByEmail.size() >= 3
+        && data.updatedByEmail.size() <= 254
+        && data.employees is list
+        && data.employees.size() <= 100
+        && (
+          data.employees.size() == 0 || (
+            data.employees[0] is map
+            && data.employees[0].id is string
+            && data.employees[0].id.size() >= 1
+            && data.employees[0].id.size() <= 64
+            && data.employees[0].nama is string
+            && data.employees[0].nama.size() <= 120
+          )
+        )
+        && data.slipMeta is map
+        && data.jurnalSettings is map
+        && data.absensi is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(adminId)
+        && isValidAdminGrant(incoming())
+        && incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(adminId)
+        && isValidAdminGrant(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+      allow delete: if isAdmin() && isValidId(adminId);
+    }
+
+    match /allowed_accounts/{accountId} {
+      // Each verified user may check only their own email record; admins may manage all
+      allow get: if isValidId(accountId) && (
+        (hasVerifiedEmail() && accountId == emailToAccountId(request.auth.token.email)) ||
+        isAdmin()
+      );
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(accountId)
+        && isValidAllowedAccount(incoming(), accountId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(accountId)
+        && isValidAllowedAccount(incoming(), accountId)
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'role', 'active', 'addedBy', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(accountId)
+        && existing().email != 'barokah234.hrd@gmail.com';
+    }
+
+    match /pimpinan_payroll/{monthId} {
+      // Strictly accessible only to verified accounts with role 'pimpinan'
+      allow get: if isValidId(monthId) && isPimpinan();
+      allow list: if isPimpinan();
+      allow create: if isPimpinan() && isValidId(monthId)
+        && isValidPimpinanPayrollMonth(incoming(), monthId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isPimpinan() && isValidId(monthId)
+        && isValidPimpinanPayrollMonth(incoming(), monthId)
+        && incoming().monthKey == existing().monthKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'updatedByUid', 'updatedByEmail',
+          'employees', 'slipMeta', 'jurnalSettings', 'absensi', 'updatedAt'
+        ]);
+      allow delete: if isPimpinan() && isValidId(monthId);
+    }
+
+    match /users/{userId} {
+      // PII isolated strictly to approved owner or verified admin
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isApprovedUser() && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && (incoming().role == 'user' || allowedAccountRoleMatches(incoming().role))) ||
+          isAdmin()
+        );
+      allow update: if isApprovedUser() && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && (!existing().keys().hasAll(['uid']) || !(existing().uid is string) || existing().uid != userId || incoming().uid == existing().uid)
+        && (!existing().keys().hasAll(['email']) || !(existing().email is string) || existing().email.size() < 3 || incoming().email.lower() == existing().email.lower() || (request.auth.uid == userId && hasVerifiedEmail() && incoming().email.lower() == request.auth.token.email.lower()))
+        && (
+          (existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt) ||
+          (!(existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp) && incoming().createdAt == request.time)
+        )
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+            && existing().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+            && existing().createdAt is timestamp
+            && (
+              (request.auth.uid == userId && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])) ||
+              (request.auth.uid == userId && allowedAccountRoleMatches(incoming().role) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt'])) ||
+              (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+            )
+          ) || (
+            (
+              !existing().keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+              || !existing().keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+              || !(existing().createdAt is timestamp)
+            )
+            && (request.auth.uid == userId || isAdmin())
+            && (
+              (request.auth.uid == userId && existing().keys().hasAll(['role']) && incoming().role == existing().role) ||
+              (request.auth.uid == userId && allowedAccountRoleMatches(incoming().role)) ||
+              isAdmin()
+            )
+            && incoming().diff(existing()).addedKeys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+
+      match /months/{monthId} {
+        allow get: if isValidId(userId) && isValidId(monthId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if (isOwner(userId) || isAdmin())
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isApprovedUser() && isValidId(userId) && isValidId(monthId)
+          && isValidMonthlyWorkspace(incoming(), userId, monthId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isApprovedUser() && isValidId(userId) && isValidId(monthId)
+          && isValidMonthlyWorkspace(incoming(), userId, monthId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().monthKey == existing().monthKey
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && (
+            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sheets', 'monthlyStock', 'matangSambal', 'karyawanRusak', 'monitoringStok', 'updatedAt'
+            ])) ||
+            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sheets', 'monthlyStock', 'matangSambal', 'karyawanRusak', 'monitoringStok', 'updatedAt'
+            ]))
+          );
+        allow delete: if isValidId(userId) && isValidId(monthId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      match /configs/{configId} {
+        allow get: if isValidId(userId) && isValidId(configId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if (isOwner(userId) || isAdmin())
+          && (resource.data.ownerId == request.auth.uid || isAdmin());
+        allow create: if isApprovedUser() && isValidId(userId) && isValidId(configId)
+          && isValidWorkspaceConfig(incoming(), userId, configId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && existsAfter(/databases/$(database)/documents/users/$(userId));
+        allow update: if isApprovedUser() && isValidId(userId) && isValidId(configId)
+          && isValidWorkspaceConfig(incoming(), userId, configId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().configType == existing().configType
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(configId)
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+  }
+}

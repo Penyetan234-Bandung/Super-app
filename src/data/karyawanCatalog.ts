@@ -1,0 +1,180 @@
+import {
+  DamagedMaterialRow,
+  KaryawanAndRusakMonthData,
+  KaryawanBumbuRow,
+  MenuOrPraktekRow,
+} from '../types';
+import { getDaysInMonth } from '../utils/monthly';
+
+export const DEFAULT_KARYAWAN_BUMBU: Omit<KaryawanBumbuRow, 'qty'>[] = [
+  {
+    id: 'kb_1',
+    linkedItemId: 'sayuran_2',
+    costGroup: 'bahan_baku_1',
+    name: 'Bawang Merah',
+    unit: 'Kg',
+    defaultPrice: 35000,
+  },
+  {
+    id: 'kb_2',
+    linkedItemId: 'sayuran_3',
+    costGroup: 'bahan_baku_1',
+    name: 'Bawang Putih',
+    unit: 'Kg',
+    defaultPrice: 36000,
+  },
+  {
+    id: 'kb_3',
+    linkedItemId: 'sayuran_8',
+    costGroup: 'bahan_baku_1',
+    name: 'Cabe Merah',
+    unit: 'Kg',
+    defaultPrice: 50000,
+  },
+  {
+    id: 'kb_4',
+    linkedItemId: 'sayuran_10',
+    costGroup: 'bahan_baku_1',
+    name: 'Rawit Merah',
+    unit: 'Kg',
+    defaultPrice: 65000,
+  },
+  {
+    id: 'kb_5',
+    linkedItemId: 'sayuran_40',
+    costGroup: 'bahan_baku_1',
+    name: 'Kunyit',
+    unit: 'Kg',
+    defaultPrice: 14000,
+  },
+  {
+    id: 'kb_6',
+    linkedItemId: 'sayuran_64',
+    costGroup: 'bahan_baku_1',
+    name: 'Tomat',
+    unit: 'Kg',
+    defaultPrice: 15000,
+  },
+  {
+    id: 'kb_7',
+    linkedItemId: 'sayuran_22',
+    costGroup: 'bahan_baku_1',
+    name: 'Jahe',
+    unit: 'Kg',
+    defaultPrice: 26000,
+  },
+  {
+    id: 'kb_8',
+    linkedItemId: 'daging_15',
+    costGroup: 'bahan_baku_1',
+    name: 'Telor Ayam',
+    unit: 'Kg',
+    defaultPrice: 24000,
+  },
+  {
+    id: 'kb_9',
+    linkedItemId: 'sayuran_16',
+    costGroup: 'bahan_baku_1',
+    name: 'Daun Salam',
+    unit: 'Kg',
+    defaultPrice: 333,
+  },
+  {
+    id: 'kb_10',
+    linkedItemId: 'biang_2',
+    costGroup: 'bahan_baku_2',
+    name: 'Biang Kuning Baru',
+    unit: 'Kg',
+    defaultPrice: 130000,
+  },
+  {
+    id: 'kb_11',
+    linkedItemId: 'biang_3',
+    costGroup: 'bahan_baku_2',
+    name: 'Biang Coklat Baru',
+    unit: 'Kg',
+    defaultPrice: 120000,
+  },
+  {
+    id: 'kb_12',
+    linkedItemId: 'sayuran_19',
+    costGroup: 'bahan_baku_1',
+    name: 'Garam Dolphin',
+    unit: 'Kg',
+    defaultPrice: 20500,
+  },
+];
+
+export const DEFAULT_TEST_FOOD: Array<Omit<MenuOrPraktekRow, 'qty'>> = [
+  { id: 'tf_1', name: 'Sayur Asem', unit: 'Porsi', price: 5872 },
+  { id: 'tf_2', name: 'Asin Cumi', unit: 'Porsi', price: 7000 },
+  { id: 'tf_3', name: 'Pepes Tahu', unit: 'Porsi', price: 4162 },
+  { id: 'tf_4', name: 'Pepes Ayam', unit: 'Porsi', price: 14624 },
+  { id: 'tf_5', name: 'Pepes Usus', unit: 'Porsi', price: 3230 },
+  { id: 'tf_6', name: 'Tahu Kuning', unit: 'Biji', price: 1000 },
+  { id: 'tf_7', name: 'Tahu Bacem', unit: 'Biji', price: 2880 },
+  { id: 'tf_8', name: 'Tempe Baceum', unit: 'Biji', price: 3880 },
+  { id: 'tf_9', name: 'Tempe Goreng', unit: 'Biji', price: 1760 },
+  { id: 'tf_10', name: 'Kepala Ayam', unit: 'Biji', price: 2462 },
+  { id: 'tf_11', name: 'Terong Bakar', unit: 'Porsi', price: 5160 },
+  { id: 'tf_12', name: 'Telor Ayam', unit: 'Butir', price: 2434 },
+  { id: 'tf_13', name: 'Pete Papan', unit: 'Papan', price: 5000 },
+  { id: 'tf_14', name: 'Pejantan Bakar', unit: 'Ptg', price: 18455 },
+  { id: 'tf_15', name: 'Sate Babat', unit: 'Porsi', price: 4600 },
+  { id: 'tf_16', name: 'Sate Kulit', unit: 'Porsi', price: 2751 },
+  { id: 'tf_17', name: 'Sate Usus', unit: 'Porsi', price: 2421 },
+  { id: 'tf_18', name: 'Sate Udang', unit: 'Porsi', price: 13134 },
+  { id: 'tf_19', name: 'Nila', unit: 'Porsi', price: 5425 },
+  { id: 'tf_20', name: 'Genjer', unit: 'Porsi', price: 4000 },
+  { id: 'tf_21', name: 'Bakwan', unit: 'Biji', price: 1211 },
+  { id: 'tf_22', name: 'Naskot Boiler Goreng', unit: 'Porsi', price: 18078 },
+  { id: 'tf_23', name: 'Boiler Bakar', unit: 'Ptg', price: 15675 },
+  { id: 'tf_24', name: 'Boiler Goreng', unit: 'Ptg', price: 12192 },
+  { id: 'tf_25', name: 'Kangkung', unit: 'Porsi', price: 6322 },
+  { id: 'tf_26', name: 'Lele', unit: 'Porsi', price: 4510 },
+  { id: 'tf_27', name: 'Es Teler', unit: 'Porsi', price: 6999 },
+  { id: 'tf_28', name: 'Es Oyen', unit: 'Porsi', price: 6347 },
+  { id: 'tf_29', name: 'Jukut', unit: 'Porsi', price: 1276 },
+  { id: 'tf_30', name: 'Lidah Buaya Cocopandan', unit: 'Porsi', price: 6775 },
+  { id: 'tf_31', name: 'Es Lemon Sirup', unit: 'Porsi', price: 4763 },
+  { id: 'tf_32', name: 'Thai Tea Green Tea', unit: 'Porsi', price: 6474 },
+];
+
+export const DEFAULT_PRAKTEK: Array<Omit<MenuOrPraktekRow, 'qty'>> = [
+  { id: 'pk_1', name: 'Mie Bangladesh', unit: 'Porsi', price: 13234 },
+  { id: 'pk_2', name: 'Capcay', unit: 'Pket', price: 27994 },
+  { id: 'pk_3', name: 'Beras (Nasgor)', unit: 'Kg', price: 18100 },
+  { id: 'pk_4', name: 'Telur Ayam', unit: 'Butir', price: 2400 },
+  { id: 'pk_5', name: '', unit: 'Pket', price: 0 },
+  { id: 'pk_6', name: '', unit: 'Kg', price: 0 },
+  { id: 'pk_7', name: '', unit: 'Kg', price: 0 },
+  { id: 'pk_8', name: '', unit: 'Kg', price: 0 },
+  { id: 'pk_9', name: '', unit: '', price: 0 },
+  { id: 'pk_10', name: '', unit: '', price: 0 },
+];
+
+export function createDefaultKaryawanAndRusakData(
+  monthKey: string
+): KaryawanAndRusakMonthData {
+  const days = getDaysInMonth(monthKey);
+  const initialRusak: DamagedMaterialRow[] = [
+    { id: 'rk_1', name: '', unit: 'Kg', qty: 0, price: 0, note: '' },
+    { id: 'rk_2', name: '', unit: 'Kg', qty: 0, price: 0, note: '' },
+    { id: 'rk_3', name: '', unit: 'Ekor', qty: 0, price: 0, note: '' },
+  ];
+
+  return {
+    karyawanMess: 0,
+    karyawanLuarMess: 0,
+    hariMess: days,
+    hariLuarMess: 26,
+    berasPriceOverride: null,
+    gulaPriceOverride: null,
+    tehPociPriceOverride: null,
+    tehGopekPriceOverride: null,
+    bumbuRows: DEFAULT_KARYAWAN_BUMBU.map((b) => ({ ...b, qty: 0 })),
+    testFoodRows: DEFAULT_TEST_FOOD.map((t) => ({ ...t, qty: 0 })),
+    praktekRows: DEFAULT_PRAKTEK.map((p) => ({ ...p, qty: 0 })),
+    rusakRows: initialRusak,
+  };
+}

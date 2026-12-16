@@ -1,0 +1,740 @@
+import {
+  AttendanceStatus,
+  CookedStockState,
+  DailyShoppingSheet,
+  EmployeeRecord,
+  HppConfig,
+  HppNaskotPackage,
+  HppRecipe,
+  MasterPriceItem,
+  MonthlyStockEndState,
+  PayrollEntry,
+  PimpinanState,
+  ShoppingItemRow,
+  StockMonitoringSheet,
+  WasteStaffState,
+  WorkspaceState,
+} from '../types';
+
+export const SEED_MASTER_PRICES: MasterPriceItem[] = [
+  { itemKey: 'kangkung', name: 'Kangkung Segar', category: 'Sayuran', unit: 'ikat', basePrice: 3500, overridePrice: null, portionYield: 3, notes: '3 porsi per ikat' },
+  { itemKey: 'toge', name: 'Toge Panjang', category: 'Sayuran', unit: 'kg', basePrice: 14000, overridePrice: null, portionYield: 10, notes: '10 porsi per kg' },
+  { itemKey: 'kol', name: 'Kol / Kubis', category: 'Sayuran', unit: 'kg', basePrice: 11000, overridePrice: null, portionYield: 12, notes: 'Lalapan & tumis' },
+  { itemKey: 'timun', name: 'Timun Segar', category: 'Sayuran', unit: 'kg', basePrice: 12000, overridePrice: null, portionYield: 14, notes: 'Lalapan' },
+  { itemKey: 'kemangi', name: 'Daun Kemangi', category: 'Sayuran', unit: 'ikat', basePrice: 2500, overridePrice: null, portionYield: 6, notes: 'Lalapan' },
+  { itemKey: 'terong', name: 'Terong Ungu', category: 'Sayuran', unit: 'kg', basePrice: 13000, overridePrice: null, portionYield: 8, notes: 'Terong goreng/penyet' },
+  { itemKey: 'kacang_panjang', name: 'Kacang Panjang', category: 'Sayuran', unit: 'kg', basePrice: 16000, overridePrice: null, portionYield: 10, notes: 'Tumis & lalapan' },
+  { itemKey: 'ayam_pejantan', name: 'Ayam Pejantan Utuh (Potong 4)', category: 'Daging', unit: 'ekor', basePrice: 36000, overridePrice: null, portionYield: 4, notes: '4 porsi per ekor' },
+  { itemKey: 'ayam_boiler', name: 'Ayam Boiler Segar (Potong 4)', category: 'Daging', unit: 'ekor', basePrice: 34000, overridePrice: null, portionYield: 4, notes: '4 porsi per ekor' },
+  { itemKey: 'bebek_utuh', name: 'Bebek Muda Utuh (Potong 4)', category: 'Daging', unit: 'ekor', basePrice: 68000, overridePrice: null, portionYield: 4, notes: '4 porsi per ekor' },
+  { itemKey: 'lele', name: 'Ikan Lele Segar', category: 'Daging', unit: 'kg', basePrice: 25000, overridePrice: null, portionYield: 7, notes: 'Isi 7 ekor per kg' },
+  { itemKey: 'nila', name: 'Ikan Nila Merah', category: 'Daging', unit: 'kg', basePrice: 34000, overridePrice: null, portionYield: 4, notes: 'Isi 4 ekor per kg' },
+  { itemKey: 'ati_ampela', name: 'Ati Ampela Ayam', category: 'Daging', unit: 'pasang', basePrice: 4500, overridePrice: null, portionYield: 1, notes: '1 porsi per pasang' },
+  { itemKey: 'tahu_putih', name: 'Tahu Putih Besar', category: 'Daging', unit: 'kotak', basePrice: 6000, overridePrice: null, portionYield: 4, notes: '4 potong per kotak' },
+  { itemKey: 'tempe_papan', name: 'Tempe Papan Super', category: 'Daging', unit: 'papan', basePrice: 7000, overridePrice: null, portionYield: 5, notes: '5 potong per papan' },
+  { itemKey: 'telur_ayam', name: 'Telur Ayam Negeri', category: 'Daging', unit: 'kg', basePrice: 28000, overridePrice: null, portionYield: 16, notes: '16 butir per kg' },
+  { itemKey: 'cabe_rawit_merah', name: 'Cabai Rawit Merah', category: 'Bumbu', unit: 'kg', basePrice: 58000, overridePrice: null, portionYield: 40, notes: 'Bahan utama sambal' },
+  { itemKey: 'cabe_merah_keriting', name: 'Cabai Merah Keriting', category: 'Bumbu', unit: 'kg', basePrice: 44000, overridePrice: null, portionYield: 35, notes: 'Sambal padang & balado' },
+  { itemKey: 'bawang_merah', name: 'Bawang Merah', category: 'Bumbu', unit: 'kg', basePrice: 38000, overridePrice: null, portionYield: 50, notes: 'Bumbu dasar' },
+  { itemKey: 'bawang_putih', name: 'Bawang Putih Kating', category: 'Bumbu', unit: 'kg', basePrice: 40000, overridePrice: null, portionYield: 55, notes: 'Bumbu dasar & ungkep' },
+  { itemKey: 'tomat_merah', name: 'Tomat Merah Segar', category: 'Bumbu', unit: 'kg', basePrice: 15000, overridePrice: null, portionYield: 25, notes: 'Sambal ulek & dadak' },
+  { itemKey: 'terasi_udang', name: 'Terasi Udang Bakar', category: 'Bumbu', unit: 'pack', basePrice: 18000, overridePrice: null, portionYield: 60, notes: 'Sambal terasi' },
+  { itemKey: 'beras_premium', name: 'Beras Setra Ramos', category: 'Gudang', unit: 'kg', basePrice: 14500, overridePrice: null, portionYield: 10, notes: '10 porsi nasi per kg' },
+  { itemKey: 'minyak_goreng', name: 'Minyak Goreng Sawit', category: 'Gudang', unit: 'liter', basePrice: 17500, overridePrice: null, portionYield: 25, notes: 'Penggorengan' },
+  { itemKey: 'gula_merah', name: 'Gula Merah Aren', category: 'Gudang', unit: 'kg', basePrice: 22000, overridePrice: null, portionYield: 40, notes: 'Olesan bakar & sambal' },
+  { itemKey: 'gula_pasir', name: 'Gula Pasir Putih', category: 'Gudang', unit: 'kg', basePrice: 17500, overridePrice: null, portionYield: 45, notes: 'Minuman & bumbu' },
+  { itemKey: 'kecap_manis', name: 'Kecap Manis Refill 550ml', category: 'Biang', unit: 'pouch', basePrice: 21000, overridePrice: null, portionYield: 35, notes: 'Olesan bakar' },
+  { itemKey: 'bumbu_ungkep_biang', name: 'Biang Ungkep Kuning 234', category: 'Biang', unit: 'pack', basePrice: 32000, overridePrice: null, portionYield: 40, notes: 'Ungkep ayam/bebek' },
+  { itemKey: 'gas_lpg_3kg', name: 'Gas LPG 3 Kg', category: 'Gas & Arang', unit: 'tabung', basePrice: 22000, overridePrice: null, portionYield: 100, notes: 'Operasional dapur' },
+  { itemKey: 'arang_batok', name: 'Arang Batok Kelapa', category: 'Gas & Arang', unit: 'karung', basePrice: 45000, overridePrice: null, portionYield: 80, notes: 'Bakaran ayam/ikan' },
+  { itemKey: 'kotak_naskot', name: 'Dus Nasi Kotak 20x20', category: 'Supplies', unit: 'pack', basePrice: 45000, overridePrice: null, portionYield: 25, notes: 'Isi 25 pcs per pack' },
+  { itemKey: 'kertas_nasi', name: 'Kertas Nasi Coklat', category: 'Supplies', unit: 'pack', basePrice: 28000, overridePrice: null, portionYield: 100, notes: 'Isi 100 lembar' },
+  { itemKey: 'teh_poci', name: 'Teh Poci Tubruk', category: 'Minuman', unit: 'pack', basePrice: 14000, overridePrice: null, portionYield: 40, notes: 'Konsumsi & es teh' },
+  { itemKey: 'teh_gopek', name: 'Teh Gopek Slawi', category: 'Minuman', unit: 'pack', basePrice: 15000, overridePrice: null, portionYield: 40, notes: 'Konsumsi & es teh' },
+  { itemKey: 'es_batu_kristal', name: 'Es Batu Kristal', category: 'Es & Softdrink', unit: 'bal', basePrice: 12000, overridePrice: null, portionYield: 30, notes: 'Minuman dingin' },
+  { itemKey: 'sayur_karyawan_campur', name: 'Sayur Masak Karyawan', category: 'Sayuran Karyawan', unit: 'paket', basePrice: 25000, overridePrice: null, portionYield: 15, notes: 'Makan mess harian' },
+  { itemKey: 'sabun_cuci_piring', name: 'Sabun Cuci Piring Jerigen', category: 'Lain-lain', unit: 'jerigen', basePrice: 38000, overridePrice: null, portionYield: 100, notes: 'Kebersihan dapur' },
+];
+
+export function buildDefaultShoppingItems(): ShoppingItemRow[] {
+  return SEED_MASTER_PRICES.map((item) => ({
+    category: item.category,
+    itemName: item.name,
+    unit: item.unit,
+    remainingQty: 0,
+    buyQty: 0,
+    amountRp: 0,
+    isCustom: false,
+  }));
+}
+
+export function createEmptyShoppingSheet(date: string): DailyShoppingSheet {
+  return {
+    date,
+    cashCapital: 2500000,
+    extraBelanjaSore: 0,
+    extraBensin: 0,
+    extraParkir: 0,
+    extraUangMakan: 0,
+    disusunOleh: 'Dedi Kurniawan',
+    diperiksaOleh: 'Siti Nurjanah',
+    disetujuiOleh: 'H. Ahmad Fauzi',
+    notes: '',
+    items: buildDefaultShoppingItems(),
+    extraCustom: [],
+  };
+}
+
+function buildSampleSheet(date: string, multiplier = 1): DailyShoppingSheet {
+  const samplePurchases: Record<string, { rem: number; buy: number; amt: number }> = {
+    'Kangkung Segar': { rem: 2, buy: Math.round(12 * multiplier), amt: Math.round(12 * multiplier) * 3500 },
+    'Kol / Kubis': { rem: 1, buy: Math.round(6 * multiplier), amt: Math.round(6 * multiplier) * 11000 },
+    'Timun Segar': { rem: 2, buy: Math.round(7 * multiplier), amt: Math.round(7 * multiplier) * 12000 },
+    'Daun Kemangi': { rem: 1, buy: Math.round(10 * multiplier), amt: Math.round(10 * multiplier) * 2500 },
+    'Terong Ungu': { rem: 1, buy: Math.round(5 * multiplier), amt: Math.round(5 * multiplier) * 13000 },
+    'Ayam Pejantan Utuh (Potong 4)': { rem: 3, buy: Math.round(18 * multiplier), amt: Math.round(18 * multiplier) * 36000 },
+    'Ayam Boiler Segar (Potong 4)': { rem: 2, buy: Math.round(14 * multiplier), amt: Math.round(14 * multiplier) * 34000 },
+    'Ikan Lele Segar': { rem: 1.5, buy: Math.round(8 * multiplier), amt: Math.round(8 * multiplier) * 25000 },
+    'Tahu Putih Besar': { rem: 2, buy: Math.round(8 * multiplier), amt: Math.round(8 * multiplier) * 6000 },
+    'Tempe Papan Super': { rem: 2, buy: Math.round(8 * multiplier), amt: Math.round(8 * multiplier) * 7000 },
+    'Cabai Rawit Merah': { rem: 0.5, buy: Math.round(3 * multiplier), amt: Math.round(3 * multiplier) * 58000 },
+    'Bawang Merah': { rem: 1, buy: Math.round(2 * multiplier), amt: Math.round(2 * multiplier) * 38000 },
+    'Bawang Putih Kating': { rem: 1, buy: Math.round(2 * multiplier), amt: Math.round(2 * multiplier) * 40000 },
+    'Tomat Merah Segar': { rem: 1, buy: Math.round(5 * multiplier), amt: Math.round(5 * multiplier) * 15000 },
+    'Beras Setra Ramos': { rem: 8, buy: Math.round(25 * multiplier), amt: Math.round(25 * multiplier) * 14500 },
+    'Minyak Goreng Sawit': { rem: 4, buy: Math.round(10 * multiplier), amt: Math.round(10 * multiplier) * 17500 },
+    'Gas LPG 3 Kg': { rem: 2, buy: Math.round(4 * multiplier), amt: Math.round(4 * multiplier) * 22000 },
+    'Arang Batok Kelapa': { rem: 1, buy: 1, amt: 45000 },
+    'Kertas Nasi Coklat': { rem: 1, buy: 2, amt: 56000 },
+    'Es Batu Kristal': { rem: 1, buy: 4, amt: 48000 },
+    'Teh Poci Tubruk': { rem: 2, buy: 2, amt: 28000 },
+    'Sayur Masak Karyawan': { rem: 0, buy: 1, amt: 25000 },
+    'Sabun Cuci Piring Jerigen': { rem: 0.5, buy: 1, amt: 38000 },
+  };
+
+  return {
+    date,
+    cashCapital: 3500000,
+    extraBelanjaSore: 65000,
+    extraBensin: 30000,
+    extraParkir: 10000,
+    extraUangMakan: 45000,
+    disusunOleh: 'Dedi Kurniawan',
+    diperiksaOleh: 'Siti Nurjanah',
+    disetujuiOleh: 'H. Ahmad Fauzi',
+    notes: 'Belanja rutin operasional outlet Bandung',
+    items: SEED_MASTER_PRICES.map((item) => {
+      const p = samplePurchases[item.name];
+      return {
+        category: item.category,
+        itemName: item.name,
+        unit: item.unit,
+        remainingQty: p ? p.rem : 1,
+        buyQty: p ? p.buy : 0,
+        amountRp: p ? p.amt : 0,
+        isCustom: false,
+      };
+    }),
+    extraCustom: [],
+  };
+}
+
+export const SEED_HPP_RECIPES: HppRecipe[] = [
+  {
+    id: 'sayur_cah_kangkung',
+    moduleType: 'sayuran',
+    groupName: 'Sayur & Tumis',
+    recipeName: 'Cah Kangkung Belacan',
+    gasPct: 5,
+    yieldPortion: 3,
+    sellingPrice: 12000,
+    ingredients: [
+      { itemName: 'Kangkung Segar', qty: 1, unit: 'ikat' },
+      { itemName: 'Bawang Putih Kating', qty: 0.03, unit: 'kg' },
+      { itemName: 'Cabai Rawit Merah', qty: 0.02, unit: 'kg' },
+      { itemName: 'Minyak Goreng Sawit', qty: 0.05, unit: 'liter' },
+    ],
+  },
+  {
+    id: 'sayur_terong_penyet',
+    moduleType: 'sayuran',
+    groupName: 'Goreng & Bakar',
+    recipeName: 'Terong Goreng Penyet',
+    gasPct: 6,
+    yieldPortion: 4,
+    sellingPrice: 9000,
+    ingredients: [
+      { itemName: 'Terong Ungu', qty: 0.5, unit: 'kg' },
+      { itemName: 'Minyak Goreng Sawit', qty: 0.15, unit: 'liter' },
+    ],
+  },
+  {
+    id: 'sayur_pepes_tahu',
+    moduleType: 'sayuran',
+    groupName: 'Pepes & Bumbu',
+    recipeName: 'Pepes Tahu Kemangi',
+    gasPct: 7,
+    yieldPortion: 4,
+    sellingPrice: 10000,
+    ingredients: [
+      { itemName: 'Tahu Putih Besar', qty: 1, unit: 'kotak' },
+      { itemName: 'Daun Kemangi', qty: 1, unit: 'ikat' },
+      { itemName: 'Tomat Merah Segar', qty: 0.1, unit: 'kg' },
+    ],
+  },
+  {
+    id: 'sayur_balado_terong',
+    moduleType: 'sayuran',
+    groupName: 'Balado & Capcay',
+    recipeName: 'Terong Balado Keriting',
+    gasPct: 6,
+    yieldPortion: 4,
+    sellingPrice: 11000,
+    ingredients: [
+      { itemName: 'Terong Ungu', qty: 0.5, unit: 'kg' },
+      { itemName: 'Cabai Merah Keriting', qty: 0.08, unit: 'kg' },
+      { itemName: 'Bawang Merah', qty: 0.04, unit: 'kg' },
+    ],
+  },
+  {
+    id: 'sambal_terasi_ulek',
+    moduleType: 'sambal_nasi',
+    groupName: 'Sambal Ulek',
+    recipeName: 'Sambal Terasi Penyetan 234',
+    gasPct: 4,
+    yieldPortion: 20,
+    sellingPrice: 4000,
+    ingredients: [
+      { itemName: 'Cabai Rawit Merah', qty: 0.35, unit: 'kg' },
+      { itemName: 'Tomat Merah Segar', qty: 0.4, unit: 'kg' },
+      { itemName: 'Terasi Udang Bakar', qty: 0.25, unit: 'pack' },
+      { itemName: 'Bawang Merah', qty: 0.1, unit: 'kg' },
+    ],
+  },
+  {
+    id: 'sambal_ijo_padang',
+    moduleType: 'sambal_nasi',
+    groupName: 'Sambal Padang & Dadak',
+    recipeName: 'Sambal Dadak Pedas Segar',
+    gasPct: 2,
+    yieldPortion: 15,
+    sellingPrice: 4000,
+    ingredients: [
+      { itemName: 'Cabai Rawit Merah', qty: 0.25, unit: 'kg' },
+      { itemName: 'Tomat Merah Segar', qty: 0.25, unit: 'kg' },
+      { itemName: 'Bawang Merah', qty: 0.08, unit: 'kg' },
+    ],
+  },
+  {
+    id: 'sambal_korek',
+    moduleType: 'sambal_nasi',
+    groupName: 'Sambal Pelengkap',
+    recipeName: 'Sambal Bawang Korek',
+    gasPct: 3,
+    yieldPortion: 15,
+    sellingPrice: 4000,
+    ingredients: [
+      { itemName: 'Cabai Rawit Merah', qty: 0.25, unit: 'kg' },
+      { itemName: 'Bawang Putih Kating', qty: 0.08, unit: 'kg' },
+      { itemName: 'Minyak Goreng Sawit', qty: 0.12, unit: 'liter' },
+    ],
+  },
+  {
+    id: 'nasi_putih_porsi',
+    moduleType: 'sambal_nasi',
+    groupName: 'Nasi',
+    recipeName: 'Nasi Putih Hangat',
+    gasPct: 5,
+    yieldPortion: 10,
+    sellingPrice: 6000,
+    ingredients: [{ itemName: 'Beras Setra Ramos', qty: 1, unit: 'kg' }],
+  },
+  {
+    id: 'lauk_ayam_rebusan',
+    moduleType: 'lauk',
+    groupName: 'Ayam Rebusan',
+    recipeName: 'Ungkep Ayam Pejantan (4 Porsi)',
+    gasPct: 6,
+    yieldPortion: 4,
+    sellingPrice: 0,
+    ingredients: [
+      { itemName: 'Ayam Pejantan Utuh (Potong 4)', qty: 1, unit: 'ekor' },
+      { itemName: 'Biang Ungkep Kuning 234', qty: 0.1, unit: 'pack' },
+    ],
+  },
+  {
+    id: 'lauk_pejantan_bakar',
+    moduleType: 'lauk',
+    groupName: 'Ayam & Bebek',
+    recipeName: 'Ayam Pejantan Bakar Madu',
+    gasPct: 8,
+    yieldPortion: 4,
+    sellingPrice: 24000,
+    ingredients: [
+      { itemName: 'Ayam Pejantan Utuh (Potong 4)', qty: 1, unit: 'ekor' },
+      { itemName: 'Biang Ungkep Kuning 234', qty: 0.1, unit: 'pack' },
+      { itemName: 'Kecap Manis Refill 550ml', qty: 0.1, unit: 'pouch' },
+      { itemName: 'Arang Batok Kelapa', qty: 0.05, unit: 'karung' },
+    ],
+  },
+  {
+    id: 'lauk_pejantan_goreng',
+    moduleType: 'lauk',
+    groupName: 'Ayam & Bebek',
+    recipeName: 'Ayam Pejantan Goreng Serundeng',
+    gasPct: 7,
+    yieldPortion: 4,
+    sellingPrice: 23000,
+    ingredients: [
+      { itemName: 'Ayam Pejantan Utuh (Potong 4)', qty: 1, unit: 'ekor' },
+      { itemName: 'Biang Ungkep Kuning 234', qty: 0.1, unit: 'pack' },
+      { itemName: 'Minyak Goreng Sawit', qty: 0.18, unit: 'liter' },
+    ],
+  },
+  {
+    id: 'lauk_boiler_bakar',
+    moduleType: 'lauk',
+    groupName: 'Ayam & Bebek',
+    recipeName: 'Ayam Boiler Bakar Kecap',
+    gasPct: 8,
+    yieldPortion: 4,
+    sellingPrice: 21000,
+    ingredients: [
+      { itemName: 'Ayam Boiler Segar (Potong 4)', qty: 1, unit: 'ekor' },
+      { itemName: 'Biang Ungkep Kuning 234', qty: 0.1, unit: 'pack' },
+      { itemName: 'Kecap Manis Refill 550ml', qty: 0.1, unit: 'pouch' },
+    ],
+  },
+  {
+    id: 'lauk_boiler_goreng',
+    moduleType: 'lauk',
+    groupName: 'Ayam & Bebek',
+    recipeName: 'Ayam Boiler Goreng Kremes',
+    gasPct: 7,
+    yieldPortion: 4,
+    sellingPrice: 20000,
+    ingredients: [
+      { itemName: 'Ayam Boiler Segar (Potong 4)', qty: 1, unit: 'ekor' },
+      { itemName: 'Biang Ungkep Kuning 234', qty: 0.1, unit: 'pack' },
+      { itemName: 'Minyak Goreng Sawit', qty: 0.18, unit: 'liter' },
+    ],
+  },
+  {
+    id: 'lauk_lele_goreng',
+    moduleType: 'lauk',
+    groupName: 'Ikan & Seafood',
+    recipeName: 'Lele Goreng Penyet (Isi 1)',
+    gasPct: 6,
+    yieldPortion: 7,
+    sellingPrice: 15000,
+    ingredients: [
+      { itemName: 'Ikan Lele Segar', qty: 1, unit: 'kg' },
+      { itemName: 'Minyak Goreng Sawit', qty: 0.2, unit: 'liter' },
+    ],
+  },
+  {
+    id: 'lauk_nila_bakar',
+    moduleType: 'lauk',
+    groupName: 'Ikan & Seafood',
+    recipeName: 'Nila Merah Bakar Kecap',
+    gasPct: 8,
+    yieldPortion: 4,
+    sellingPrice: 23000,
+    ingredients: [
+      { itemName: 'Ikan Nila Merah', qty: 1, unit: 'kg' },
+      { itemName: 'Kecap Manis Refill 550ml', qty: 0.08, unit: 'pouch' },
+    ],
+  },
+  {
+    id: 'lauk_ati_ampela',
+    moduleType: 'lauk',
+    groupName: 'Jeroan & Daging',
+    recipeName: 'Ati Ampela Goreng Bacem',
+    gasPct: 6,
+    yieldPortion: 1,
+    sellingPrice: 9000,
+    ingredients: [
+      { itemName: 'Ati Ampela Ayam', qty: 1, unit: 'pasang' },
+      { itemName: 'Gula Merah Aren', qty: 0.02, unit: 'kg' },
+    ],
+  },
+  {
+    id: 'lauk_tahu_tempe',
+    moduleType: 'lauk',
+    groupName: 'Tahu Tempe Telur',
+    recipeName: 'Paket Tahu + Tempe Goreng',
+    gasPct: 5,
+    yieldPortion: 4,
+    sellingPrice: 8000,
+    ingredients: [
+      { itemName: 'Tahu Putih Besar', qty: 1, unit: 'kotak' },
+      { itemName: 'Tempe Papan Super', qty: 0.8, unit: 'papan' },
+    ],
+  },
+  {
+    id: 'lauk_bumbu_oles',
+    moduleType: 'lauk',
+    groupName: 'Bumbu Lauk',
+    recipeName: 'Bumbu Oles Bakar Spesial (Batch 30 Porsi)',
+    gasPct: 3,
+    yieldPortion: 30,
+    sellingPrice: 0,
+    ingredients: [
+      { itemName: 'Kecap Manis Refill 550ml', qty: 0.5, unit: 'pouch' },
+      { itemName: 'Gula Merah Aren', qty: 0.2, unit: 'kg' },
+      { itemName: 'Bawang Putih Kating', qty: 0.05, unit: 'kg' },
+    ],
+  },
+];
+
+export const SEED_NASKOT_PACKAGES: HppNaskotPackage[] = [
+  {
+    id: 'naskot_reg_pejantan_bakar',
+    tier: 'reguler',
+    packageName: 'Naskot Reguler Pejantan Bakar',
+    proteinType: 'Ayam Pejantan',
+    cookMethod: 'Bakar',
+    sayurRecipeId: 'sayur_cah_kangkung',
+    laukRecipeId: 'lauk_pejantan_bakar',
+    sambalOverride: null,
+    lalapanOverride: null,
+    operationalPct: 10,
+    sellingPrice: 32000,
+    extraCost: 1800,
+    notes: 'Termasuk dus 20x20 + sendok + tisu',
+  },
+  {
+    id: 'naskot_reg_pejantan_goreng',
+    tier: 'reguler',
+    packageName: 'Naskot Reguler Pejantan Goreng',
+    proteinType: 'Ayam Pejantan',
+    cookMethod: 'Goreng',
+    sayurRecipeId: 'sayur_terong_penyet',
+    laukRecipeId: 'lauk_pejantan_goreng',
+    sambalOverride: null,
+    lalapanOverride: null,
+    operationalPct: 10,
+    sellingPrice: 31000,
+    extraCost: 1800,
+    notes: 'Termasuk dus 20x20 + tahu/tempe',
+  },
+  {
+    id: 'naskot_hemat_boiler_goreng',
+    tier: 'hemat',
+    packageName: 'Naskot Hemat Boiler Goreng',
+    proteinType: 'Ayam Boiler',
+    cookMethod: 'Goreng',
+    sayurRecipeId: 'sayur_terong_penyet',
+    laukRecipeId: 'lauk_boiler_goreng',
+    sambalOverride: null,
+    lalapanOverride: null,
+    operationalPct: 10,
+    sellingPrice: 24000,
+    extraCost: 1200,
+    notes: 'Kemasan box hemat',
+  },
+  {
+    id: 'naskot_hemat_lele_goreng',
+    tier: 'hemat',
+    packageName: 'Naskot Hemat Lele Goreng',
+    proteinType: 'Lele',
+    cookMethod: 'Goreng',
+    sayurRecipeId: 'sayur_terong_penyet',
+    laukRecipeId: 'lauk_lele_goreng',
+    sambalOverride: null,
+    lalapanOverride: null,
+    operationalPct: 10,
+    sellingPrice: 21000,
+    extraCost: 1200,
+    notes: 'Kemasan box hemat',
+  },
+];
+
+export const SEED_HPP_CONFIG: HppConfig = {
+  lalapan: [
+    { id: 'lal_kol', name: 'Kol / Kubis', itemName: 'Kol / Kubis', portionsPerUnit: 12 },
+    { id: 'lal_timun', name: 'Timun Segar', itemName: 'Timun Segar', portionsPerUnit: 14 },
+    { id: 'lal_kemangi', name: 'Daun Kemangi', itemName: 'Daun Kemangi', portionsPerUnit: 6 },
+  ],
+  avgSambalOverride: null,
+  olesBakarCostPerPortion: 650,
+  olesGorengCostPerPortion: 420,
+};
+
+export function createDefaultMonthlyStockEnd(): MonthlyStockEndState {
+  return {
+    items: SEED_MASTER_PRICES.slice(0, 18).map((mp, idx) => ({
+      id: `mse_${mp.itemKey}`,
+      name: mp.name,
+      category: mp.category,
+      unit: mp.unit,
+      initialStockOverride: idx % 3 === 0 ? 4 : 2,
+      targetUsage: 35,
+      endingStockOverride: null,
+      priceOverride: null,
+      isCustom: false,
+    })),
+  };
+}
+
+export function createDefaultCookedStock(): CookedStockState {
+  return {
+    rows: [
+      { id: 'cs_1', section: 'Stok Matang', name: 'Ayam Pejantan Ungkep', unit: 'potong', initialStockOverride: 16, usedQty: 64, endingStock: 12, unitPrice: 11500, notes: 'Chiller dapur 1' },
+      { id: 'cs_2', section: 'Stok Matang', name: 'Ayam Boiler Ungkep', unit: 'potong', initialStockOverride: 20, usedQty: 56, endingStock: 14, unitPrice: 10800, notes: 'Chiller dapur 1' },
+      { id: 'cs_3', section: 'Stok Matang', name: 'Tahu & Tempe Bacem', unit: 'potong', initialStockOverride: 25, usedQty: 80, endingStock: 18, unitPrice: 1800, notes: 'Siap goreng' },
+      { id: 'cs_4', section: 'Sambal', name: 'Sambal Terasi Penyetan 234', unit: 'porsi', initialStockOverride: 30, usedQty: 140, endingStock: 25, unitPrice: 1850, notes: 'Cobek & container' },
+      { id: 'cs_5', section: 'Sambal', name: 'Sambal Dadak Segar', unit: 'porsi', initialStockOverride: 15, usedQty: 95, endingStock: 10, unitPrice: 1600, notes: 'Buat baru tiap shift' },
+      { id: 'cs_6', section: 'Celupan', name: 'Bumbu Oles Bakar Madu', unit: 'porsi', initialStockOverride: 20, usedQty: 70, endingStock: 15, unitPrice: 650, notes: 'Stok botol oles' },
+      { id: 'cs_7', section: 'Celupan', name: 'Bumbu Celup Kremes Goreng', unit: 'porsi', initialStockOverride: 20, usedQty: 60, endingStock: 18, unitPrice: 420, notes: 'Adonan basah' },
+    ],
+  };
+}
+
+export function createDefaultStockMonitoring(date: string): StockMonitoringSheet {
+  return {
+    date,
+    rows: [
+      { id: 'sm_1', itemName: 'Ayam Pejantan Potong', unit: 'potong', stokAwal: 24, buatQty: 72, stokAkhir: 18, pluSold: 78, notes: 'Sesuai POS kasir' },
+      { id: 'sm_2', itemName: 'Ayam Boiler Potong', unit: 'potong', stokAwal: 20, buatQty: 56, stokAkhir: 16, pluSold: 60, notes: 'Sesuai POS kasir' },
+      { id: 'sm_3', itemName: 'Ikan Lele Bersih', unit: 'ekor', stokAwal: 18, buatQty: 56, stokAkhir: 14, pluSold: 59, notes: 'Selisih 1 ekor' },
+      { id: 'sm_4', itemName: 'Tahu Goreng', unit: 'potong', stokAwal: 32, buatQty: 80, stokAkhir: 24, pluSold: 88, notes: 'Sesuai POS kasir' },
+      { id: 'sm_5', itemName: 'Tempe Goreng', unit: 'potong', stokAwal: 30, buatQty: 85, stokAkhir: 25, pluSold: 90, notes: 'Sesuai POS kasir' },
+      { id: 'sm_6', itemName: 'Nasi Putih (Porsi)', unit: 'porsi', stokAwal: 25, buatQty: 220, stokAkhir: 20, pluSold: 225, notes: 'Sesuai POS kasir' },
+    ],
+  };
+}
+
+export function createDefaultWasteStaff(): WasteStaffState {
+  return {
+    messCount: 6,
+    nonMessCount: 4,
+    daysCount: 30,
+    berasPriceOverride: null,
+    berasQtyPerDay: 2.8,
+    gulaPriceOverride: null,
+    gulaQtyMonth: 6,
+    tehPociPriceOverride: null,
+    tehPociQtyMonth: 8,
+    tehGopekPriceOverride: null,
+    tehGopekQtyMonth: 8,
+    bumbuKaryawan: [
+      { id: 'bk_1', name: 'Sayur Masak Karyawan', unit: 'paket', qty: 30, unitPrice: 25000 },
+      { id: 'bk_2', name: 'Bumbu Dasar & Minyak Karyawan', unit: 'paket', qty: 30, unitPrice: 12000 },
+      { id: 'bk_3', name: 'Telur / Lauk Harian Karyawan', unit: 'kg', qty: 18, unitPrice: 28000 },
+    ],
+    dynamicRows: [
+      { id: 'wd_1', section: 'Test Food', itemName: 'Ayam Pejantan Bakar Madu', unit: 'porsi', qty: 3, unitPrice: 9800, notes: 'QC rasa menu baru' },
+      { id: 'wd_2', section: 'Praktek', itemName: 'Sambal Dadak & Lalapan', unit: 'porsi', qty: 5, unitPrice: 2400, notes: 'Training karyawan dapur' },
+      { id: 'wd_3', section: 'Bahan Baku Rusak', itemName: 'Tomat Merah Segar', unit: 'kg', qty: 1.5, unitPrice: 15000, notes: 'Terlalu matang / lembek' },
+      { id: 'wd_4', section: 'Bahan Baku Rusak', itemName: 'Daun Kemangi', unit: 'ikat', qty: 3, unitPrice: 2500, notes: 'Layu di penyimpanan' },
+    ],
+  };
+}
+
+export function createSeedWorkspaceState(): WorkspaceState {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const today = `${y}-${m}-${d}`;
+  const monthKey = `${y}-${m}`;
+
+  const d1 = `${monthKey}-01`;
+  const d2 = `${monthKey}-05`;
+  const d3 = `${monthKey}-10`;
+
+  const sheets: Record<string, DailyShoppingSheet> = {
+    [d1]: buildSampleSheet(d1, 0.9),
+    [d2]: buildSampleSheet(d2, 1.05),
+    [d3]: buildSampleSheet(d3, 1.15),
+  };
+  if (!sheets[today]) {
+    sheets[today] = buildSampleSheet(today, 1);
+  }
+
+  return {
+    masterPrices: SEED_MASTER_PRICES,
+    shoppingSheets: sheets,
+    monthlyStockEnd: {
+      [monthKey]: createDefaultMonthlyStockEnd(),
+    },
+    cookedStock: {
+      [monthKey]: createDefaultCookedStock(),
+    },
+    stockMonitoring: {
+      [today]: createDefaultStockMonitoring(today),
+    },
+    wasteStaff: {
+      [monthKey]: createDefaultWasteStaff(),
+    },
+    hppRecipes: SEED_HPP_RECIPES,
+    naskotPackages: SEED_NASKOT_PACKAGES,
+    hppConfig: SEED_HPP_CONFIG,
+  };
+}
+
+export const SEED_EMPLOYEES: EmployeeRecord[] = [
+  {
+    id: 'emp_01',
+    name: 'Asep Saepudin',
+    department: 'Dapur & Bakaran',
+    joinDate: '2023-03-10',
+    trainingEndDate: '2023-06-10',
+    contractNo: 4,
+    contractNotes: 'Kontrak Tahunan IV',
+    debtBalance: 500000,
+    bmtInstallmentNo: 3,
+    baseSalary: 2400000,
+    allowances: { penyetaraan: 150000, lain: 0, ops: 100000, istri: 150000, anak: 100000, masaKerja: 200000, keselamatan: 75000, kasir: 0, pulsa: 50000, kompMess: 150000, tempatTinggal: 0, jamkes: 100000 },
+    deductions: { jamkes: 50000, hari: 0, jam: 0, telat: 25000, sakit: 0, izin: 0, alfa: 0, bon: 100000, hutang: 100000, bmt: 150000, bpjs: 65000 },
+    isActive: true,
+  },
+  {
+    id: 'emp_02',
+    name: 'Siti Nurjanah',
+    department: 'Kasir & Frontliner',
+    joinDate: '2024-01-15',
+    trainingEndDate: '2024-04-15',
+    contractNo: 3,
+    contractNotes: 'Kontrak Tahunan III',
+    debtBalance: 0,
+    bmtInstallmentNo: 0,
+    baseSalary: 2250000,
+    allowances: { penyetaraan: 100000, lain: 0, ops: 75000, istri: 0, anak: 0, masaKerja: 100000, keselamatan: 50000, kasir: 150000, pulsa: 100000, kompMess: 100000, tempatTinggal: 0, jamkes: 100000 },
+    deductions: { jamkes: 50000, hari: 0, jam: 0, telat: 0, sakit: 0, izin: 0, alfa: 0, bon: 0, hutang: 0, bmt: 0, bpjs: 65000 },
+    isActive: true,
+  },
+  {
+    id: 'emp_03',
+    name: 'Dedi Kurniawan',
+    department: 'Gudang & Belanja',
+    joinDate: '2024-07-01',
+    trainingEndDate: '2024-10-01',
+    contractNo: 2,
+    contractNotes: 'Kontrak Tahunan II',
+    debtBalance: 250000,
+    bmtInstallmentNo: 2,
+    baseSalary: 2200000,
+    allowances: { penyetaraan: 100000, lain: 50000, ops: 150000, istri: 100000, anak: 0, masaKerja: 75000, keselamatan: 75000, kasir: 0, pulsa: 75000, kompMess: 150000, tempatTinggal: 0, jamkes: 100000 },
+    deductions: { jamkes: 50000, hari: 0, jam: 0, telat: 15000, sakit: 0, izin: 0, alfa: 0, bon: 50000, hutang: 50000, bmt: 100000, bpjs: 65000 },
+    isActive: true,
+  },
+  {
+    id: 'emp_04',
+    name: 'Rina Marlina',
+    department: 'Sambal & Sayuran',
+    joinDate: '2025-02-01',
+    trainingEndDate: '2025-05-01',
+    contractNo: 2,
+    contractNotes: 'Kontrak Tahunan II',
+    debtBalance: 0,
+    bmtInstallmentNo: 0,
+    baseSalary: 2100000,
+    allowances: { penyetaraan: 75000, lain: 0, ops: 50000, istri: 0, anak: 0, masaKerja: 50000, keselamatan: 50000, kasir: 0, pulsa: 50000, kompMess: 0, tempatTinggal: 150000, jamkes: 100000 },
+    deductions: { jamkes: 50000, hari: 0, jam: 0, telat: 0, sakit: 0, izin: 0, alfa: 0, bon: 0, hutang: 0, bmt: 0, bpjs: 65000 },
+    isActive: true,
+  },
+];
+
+export function createPayrollEntryFromEmployee(emp: EmployeeRecord): PayrollEntry {
+  return {
+    lemburCount: 2,
+    sndCount: 0,
+    sdCount: 0,
+    izinCount: 0,
+    alfaCount: 0,
+    tltCount: 0,
+    jamCount: 0,
+    hariCount: 26,
+    baseSalary: emp.baseSalary,
+    allowances: { ...emp.allowances },
+    lemburRp: 120000,
+    tglMerahRp: 85000,
+    zakatManualOverride: null,
+    deductions: { ...emp.deductions },
+    debtBalance: emp.debtBalance,
+    bmtInstallmentNo: emp.bmtInstallmentNo,
+    contractNotes: emp.contractNotes,
+  };
+}
+
+export function createSeedPimpinanState(): PimpinanState {
+  const now = new Date();
+  const monthKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const today = `${monthKey}-${String(now.getDate()).padStart(2, '0')}`;
+
+  const entries: Record<string, PayrollEntry> = {};
+  const attMap: Record<string, Record<number, AttendanceStatus>> = {};
+
+  SEED_EMPLOYEES.forEach((emp) => {
+    entries[emp.id] = createPayrollEntryFromEmployee(emp);
+    const days: Record<number, AttendanceStatus> = {};
+    for (let d = 1; d <= 31; d++) {
+      days[d] = d % 7 === 0 ? 'OFF' : 'Hadir';
+    }
+    attMap[emp.id] = days;
+  });
+
+  return {
+    payrollMonths: [
+      {
+        monthKey,
+        branchName: 'Penyetan 234 — Kota Bandung',
+        printDate: today,
+        signerTitle: 'Pimpinan Outlet',
+        signerName: 'H. Ahmad Fauzi',
+        journalSettings: {
+          journalName: `Jurnal Gaji Operasional ${monthKey}`,
+          bebanPersenOmset: 18.5,
+          catatan: 'Pembayaran via transfer & kas BMT',
+        },
+        omsetAssumption: 185000000,
+        naskotCalc: {
+          qtyNaskot: 320,
+          komisiPerBox: 1500,
+          bonusTim: 480000,
+        },
+      },
+    ],
+    employees: SEED_EMPLOYEES,
+    payrollEntries: {
+      [monthKey]: entries,
+    },
+    attendanceLogs: {
+      [monthKey]: attMap,
+    },
+    overtimeLogs: [
+      {
+        id: 'ot_1',
+        monthKey,
+        date: `${monthKey}-04`,
+        employeeId: 'emp_01',
+        startTime: '21:30',
+        endTime: '23:30',
+        durationHours: 2,
+        reason: 'Persiapan pesanan 120 box naskot pagi',
+      },
+      {
+        id: 'ot_2',
+        monthKey,
+        date: `${monthKey}-09`,
+        employeeId: 'emp_02',
+        startTime: '21:30',
+        endTime: '23:00',
+        durationHours: 1.5,
+        reason: 'Rekap closing & stock opname kasir',
+      },
+    ],
+    leaveLogs: [
+      {
+        id: 'lv_1',
+        monthKey,
+        date: `${monthKey}-07`,
+        employeeId: 'emp_04',
+        leaveType: 'SD',
+        notes: 'Demam, melampirkan surat keterangan klinik',
+      },
+    ],
+  };
+}

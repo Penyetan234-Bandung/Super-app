@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    background-color: #e8eef5;
+    color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    opacity: 0.5;
+  }
+}
+
+.font-num {
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cetak A4 Portrait */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 8mm;
+  }
+
+  body {
+    background-color: #ffffff !important;
+    color: #000000 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-only-full {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .print-slip-grid {
+    display: grid !important;
+    grid-template-columns: repeat(3, 1fr) !important;
+    gap: 6mm !important;
+    page-break-inside: avoid;
+  }
+
+  .print-slip-card {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    border: 1px solid #6b7280 !important;
+  }
+
+  .print-form-2col {
+    column-count: 2 !important;
+    column-gap: 6mm !important;
+  }
+
+  .print-form-block {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin-bottom: 4mm !important;
+  }
+}

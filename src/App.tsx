@@ -1,0 +1,2857 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { User, onAuthStateChanged, signOut } from 'firebase/auth';
+import {
+  BarChart3,
+  CalendarDays,
+  Check,
+  ChevronsLeft,
+  ClipboardList,
+  Copy,
+  Crown,
+  Download,
+  Drumstick,
+  Flame,
+  Home,
+  Layers,
+  LogOut,
+  Menu,
+  Package,
+  PackageCheck,
+  Printer,
+  Receipt,
+  RefreshCw,
+  RotateCcw,
+  Salad,
+  Search,
+  ShieldCheck,
+  Tags,
+  Users,
+  UtensilsCrossed,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import { AllowedAccountsManager } from './components/AllowedAccountsManager';
+import {
+  BahanBakuRusakKaryawan,
+  exportKaryawanRusakToExcel,
+} from './components/BahanBakuRusakKaryawan';
+import {
+  DaftarHargaBahanBaku,
+  exportDaftarHargaToExcel,
+} from './components/DaftarHargaBahanBaku';
+import { HistoryView } from './components/HistoryView';
+import { HomeDashboard } from './components/HomeDashboard';
+import {
+  HppLauk,
+  exportHppLaukToExcel,
+} from './components/HppLauk';
+import {
+  HppNaskot,
+  exportHppNaskotToExcel,
+} from './components/HppNaskot';
+import {
+  HppSambal,
+  exportHppSambalToExcel,
+} from './components/HppSambal';
+import {
+  HppSayuran,
+  exportHppSayuranToExcel,
+} from './components/HppSayuran';
+import { MonthlyMonitoring } from './components/MonthlyMonitoring';
+import {
+  MonitoringStok,
+  exportMonitoringStokToExcel,
+} from './components/MonitoringStok';
+import {
+  PimpinanDashboard,
+  exportPimpinanPayrollToExcel,
+} from './components/PimpinanDashboard';
+import { PrintSheet } from './components/PrintSheet';
+import { RekapPanel } from './components/RekapPanel';
+import { ShoppingTable } from './components/ShoppingTable';
+import {
+  StokAkhirBeliMode,
+  StokAkhirBulanan,
+} from './components/StokAkhirBulanan';
+import {
+  StokAkhirMatangSambal,
+  exportMatangSambalToExcel,
+} from './components/StokAkhirMatangSambal';
+import {
+  CATEGORIES,
+  createBlankSheet,
+  formatIndonesianDateLabel,
+  formatMonthLabel,
+  getTodayISO,
+  hydrateSheetCatalog,
+} from './data/catalog';
+import { createInitialDaftarHarga } from './data/daftarHargaCatalog';
+import { createInitialHppLaukData } from './data/hppLaukCatalog';
+import {
+  createInitialHppNaskotPackages,
+  hydrateHppNaskotPackages,
+} from './data/hppNaskotCatalog';
+import { createInitialHppSambalData } from './data/hppSambalCatalog';
+import {
+  createInitialHppSayuranRecipes,
+  hydrateHppSayuranRecipes,
+} from './data/hppSayuranCatalog';
+import { LoginScreen } from './components/LoginScreen';
+import { createDefaultKaryawanAndRusakData } from './data/karyawanCatalog';
+import { createDefaultMatangSambalMonthData } from './data/matangSambalCatalog';
+import { createDefaultStockMonitoringMonthData } from './data/monitoringStokCatalog';
+import {
+  createDefaultPimpinanPayrollMonth,
+  createInitialPimpinanPayrollStore,
+} from './data/pimpinanPayrollCatalog';
+import {
+  CompactDailySheet,
+  compactDailySheet,
+  expandCompactSheet,
+} from './data/spreadsheetImport';
+import { auth, isFirestoreOfflineError } from './lib/firebase';
+import {
+  WorkspaceConfigId,
+  checkAccountAccess,
+  loadOrSeedPimpinanPayrollStore,
+  loadOrSeedWorkspace,
+  saveConfigToFirestore,
+  saveMonthToFirestore,
+  savePimpinanPayrollMonthToFirestore,
+} from './services/firestoreSync';
+import {
+  AccessRole,
+  ActiveTab,
+  CategoryId,
+  DailyShoppingSheet,
+  ExtraExpenses,
+  HppLaukData,
+  HppRecipe,
+  HppSambalData,
+  ItemFilter,
+  KaryawanAndRusakMonthData,
+  KaryawanAndRusakStore,
+  MatangSambalMonthData,
+  MatangSambalStore,
+  MonthlyItemStockMeta,
+  MonthlyStockStore,
+  NaskotPackage,
+  PimpinanPayrollMonthData,
+  PimpinanPayrollStore,
+  PriceListItem,
+  ShoppingItem,
+  SignOff,
+  StockMonitoringMonthData,
+  StockMonitoringStore,
+} from './types';
+import {
+  buildWhatsAppSummary,
+  computeSheetTotals,
+  exportSheetToExcel,
+  formatRupiah,
+  parseRupiahInput,
+} from './utils/format';
+import {
+  buildMonthlyReport,
+  exportMonthlyToExcel,
+  exportStokAkhirToExcel,
+  getPreviousMonthKey,
+} from './utils/monthly';
+
+const STORAGE_KEY = 'penyetan234_shopping_sheets_v1';
+const ACTIVE_ID_KEY = 'penyetan234_active_sheet_id_v1';
+const MONTHLY_STOCK_KEY = 'penyetan234_monthly_stock_v1';
+const KARYAWAN_RUSAK_KEY = 'penyetan234_karyawan_rusak_v1';
+const MATANG_SAMBAL_KEY = 'penyetan234_matang_sambal_v1';
+const DAFTAR_HARGA_KEY = 'penyetan234_daftar_harga_v1';
+const HPP_SAYURAN_KEY = 'penyetan234_hpp_sayuran_v1';
+const HPP_SAMBAL_KEY = 'penyetan234_hpp_sambal_v1';
+const HPP_LAUK_KEY = 'penyetan234_hpp_lauk_v1';
+const HPP_NASKOT_KEY = 'penyetan234_hpp_naskot_v1';
+const MONITORING_STOK_KEY = 'penyetan234_monitoring_stok_v1';
+const PIMPINAN_PAYROLL_KEY = 'penyetan234_pimpinan_payroll_v1';
+const DEC_2026_PURGE_FLAG = 'penyetan234_dec2026_purged_v1';
+
+function clearOperationalLocalStorage(): void {
+  try {
+    for (const key of [
+      STORAGE_KEY,
+      ACTIVE_ID_KEY,
+      MONTHLY_STOCK_KEY,
+      KARYAWAN_RUSAK_KEY,
+      MATANG_SAMBAL_KEY,
+      DAFTAR_HARGA_KEY,
+      HPP_SAYURAN_KEY,
+      HPP_SAMBAL_KEY,
+      HPP_LAUK_KEY,
+      HPP_NASKOT_KEY,
+      MONITORING_STOK_KEY,
+      PIMPINAN_PAYROLL_KEY,
+    ]) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function purgeLegacyDecember2026LocalStorageOnce(): void {
+  try {
+    if (localStorage.getItem(DEC_2026_PURGE_FLAG) === '1') return;
+
+    const rawSheets = localStorage.getItem(STORAGE_KEY);
+    if (rawSheets) {
+      const parsed = JSON.parse(rawSheets) as DailyShoppingSheet[];
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter(
+          (s) => !s?.dateISO?.startsWith('2026-12')
+        );
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(filtered));
+      }
+    }
+
+    for (const storeKey of [
+      MONTHLY_STOCK_KEY,
+      KARYAWAN_RUSAK_KEY,
+      MATANG_SAMBAL_KEY,
+      MONITORING_STOK_KEY,
+    ]) {
+      const raw = localStorage.getItem(storeKey);
+      if (raw) {
+        const obj = JSON.parse(raw) as Record<string, unknown>;
+        if (obj && typeof obj === 'object' && '2026-12' in obj) {
+          delete obj['2026-12'];
+          localStorage.setItem(storeKey, JSON.stringify(obj));
+        }
+      }
+    }
+
+    localStorage.setItem(DEC_2026_PURGE_FLAG, '1');
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadInitialState(): {
+  sheets: DailyShoppingSheet[];
+  activeId: string;
+} {
+  purgeLegacyDecember2026LocalStorageOnce();
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as CompactDailySheet[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const hydrated = parsed.map(expandCompactSheet);
+        const savedActiveId = localStorage.getItem(ACTIVE_ID_KEY);
+        const found = hydrated.find((s) => s.id === savedActiveId);
+        return {
+          sheets: hydrated,
+          activeId: found ? found.id : hydrated[0].id,
+        };
+      }
+    }
+  } catch {
+    // Fall back to lightweight placeholder while cloud workspace loads
+  }
+  const initial = createBlankSheet(getTodayISO());
+  return { sheets: [initial], activeId: initial.id };
+}
+
+function loadMonthlyStockStore(): MonthlyStockStore {
+  try {
+    const raw = localStorage.getItem(MONTHLY_STOCK_KEY);
+    if (raw) {
+      return JSON.parse(raw) as MonthlyStockStore;
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return {};
+}
+
+function loadKaryawanRusakStore(): KaryawanAndRusakStore {
+  try {
+    const raw = localStorage.getItem(KARYAWAN_RUSAK_KEY);
+    if (raw) {
+      return JSON.parse(raw) as KaryawanAndRusakStore;
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return {};
+}
+
+function loadMatangSambalStore(): MatangSambalStore {
+  try {
+    const raw = localStorage.getItem(MATANG_SAMBAL_KEY);
+    if (raw) {
+      return JSON.parse(raw) as MatangSambalStore;
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return {};
+}
+
+function loadMonitoringStokStore(): StockMonitoringStore {
+  try {
+    const raw = localStorage.getItem(MONITORING_STOK_KEY);
+    if (raw) {
+      return JSON.parse(raw) as StockMonitoringStore;
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return {};
+}
+
+function loadDaftarHarga(): PriceListItem[] {
+  try {
+    const raw = localStorage.getItem(DAFTAR_HARGA_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as PriceListItem[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return createInitialDaftarHarga();
+}
+
+function loadHppSayuranRecipes(): HppRecipe[] {
+  try {
+    const raw = localStorage.getItem(HPP_SAYURAN_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as HppRecipe[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return hydrateHppSayuranRecipes(parsed);
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return createInitialHppSayuranRecipes();
+}
+
+function loadHppSambalData(): HppSambalData {
+  try {
+    const raw = localStorage.getItem(HPP_SAMBAL_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as HppSambalData;
+      if (parsed && Array.isArray(parsed.recipes) && parsed.recipes.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return createInitialHppSambalData();
+}
+
+function loadHppLaukData(): HppLaukData {
+  try {
+    const raw = localStorage.getItem(HPP_LAUK_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as HppLaukData;
+      if (parsed && Array.isArray(parsed.recipes) && parsed.recipes.length > 0) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return createInitialHppLaukData();
+}
+
+function loadHppNaskotPackages(): NaskotPackage[] {
+  try {
+    const raw = localStorage.getItem(HPP_NASKOT_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as NaskotPackage[];
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return hydrateHppNaskotPackages(parsed);
+      }
+    }
+  } catch {
+    // Ignore parse error
+  }
+  return createInitialHppNaskotPackages();
+}
+
+type NavGroupId = 'pimpinan' | 'harian' | 'stok' | 'hpp' | 'arsip';
+
+const NAV_GROUPS: Array<{ id: NavGroupId; title: string }> = [
+  { id: 'pimpinan', title: 'Khusus Pimpinan' },
+  { id: 'harian', title: 'Harian' },
+  { id: 'stok', title: 'Stok & Harga' },
+  { id: 'hpp', title: 'HPP Menu' },
+  { id: 'arsip', title: 'Cetak & Arsip' },
+];
+
+const NAV_ITEMS: Array<{
+  id: ActiveTab;
+  group: NavGroupId;
+  label: string;
+  breadcrumb: string;
+  Icon: React.FC<{ className?: string }>;
+  adminOnly?: boolean;
+  pimpinanOnly?: boolean;
+}> = [
+  {
+    id: 'pimpinan_gaji',
+    group: 'pimpinan',
+    label: 'Ruang Pimpinan',
+    breadcrumb: 'Ruang Pimpinan (Gaji, Slip & Absen)',
+    Icon: Crown,
+    pimpinanOnly: true,
+  },
+  { id: 'home', group: 'harian', label: 'Beranda', breadcrumb: 'Home', Icon: Home },
+  {
+    id: 'input',
+    group: 'harian',
+    label: 'Belanja Harian',
+    breadcrumb: 'Belanja Harian',
+    Icon: ClipboardList,
+  },
+  {
+    id: 'rekap',
+    group: 'harian',
+    label: 'Rekap Harian',
+    breadcrumb: 'Rekap Harian',
+    Icon: Receipt,
+  },
+  {
+    id: 'monthly',
+    group: 'stok',
+    label: 'Monitoring Bulanan',
+    breadcrumb: 'Monitoring Bulanan',
+    Icon: BarChart3,
+  },
+  {
+    id: 'stok_akhir',
+    group: 'stok',
+    label: 'Stok Akhir',
+    breadcrumb: 'Stok Akhir Bulanan',
+    Icon: PackageCheck,
+  },
+  {
+    id: 'matang_sambal',
+    group: 'stok',
+    label: 'Stok Matang',
+    breadcrumb: 'Stok Akhir Matang & Sambal',
+    Icon: UtensilsCrossed,
+  },
+  {
+    id: 'monitoring_stok',
+    group: 'stok',
+    label: 'Monitoring Stok',
+    breadcrumb: 'Monitoring Stok Harian',
+    Icon: Layers,
+  },
+  {
+    id: 'rusak_karyawan',
+    group: 'stok',
+    label: 'Rusak & Karyawan',
+    breadcrumb: 'Bahan Baku Rusak & Karyawan',
+    Icon: Users,
+  },
+  {
+    id: 'daftar_harga',
+    group: 'stok',
+    label: 'Daftar Harga',
+    breadcrumb: 'Daftar Harga Bahan Baku',
+    Icon: Tags,
+  },
+  {
+    id: 'hpp_sayuran',
+    group: 'hpp',
+    label: 'HPP Sayuran',
+    breadcrumb: 'HPP Sayuran',
+    Icon: Salad,
+  },
+  {
+    id: 'hpp_sambal',
+    group: 'hpp',
+    label: 'HPP Sambal & Nasi',
+    breadcrumb: 'HPP Sambal & Nasi',
+    Icon: Flame,
+  },
+  {
+    id: 'hpp_lauk',
+    group: 'hpp',
+    label: 'HPP Lauk',
+    breadcrumb: 'HPP Lauk',
+    Icon: Drumstick,
+  },
+  {
+    id: 'hpp_naskot',
+    group: 'hpp',
+    label: 'HPP Naskot',
+    breadcrumb: 'HPP Naskot',
+    Icon: Package,
+  },
+  {
+    id: 'print',
+    group: 'arsip',
+    label: 'Cetak Form',
+    breadcrumb: 'Pratinjau Cetak',
+    Icon: Printer,
+  },
+  {
+    id: 'history',
+    group: 'arsip',
+    label: 'Riwayat Harian',
+    breadcrumb: 'Riwayat Harian',
+    Icon: CalendarDays,
+  },
+  {
+    id: 'akses_akun',
+    group: 'arsip',
+    label: 'Akun Terpilih',
+    breadcrumb: 'Daftar Akun Terpilih',
+    Icon: ShieldCheck,
+    adminOnly: true,
+  },
+];
+
+type AccessStatus = 'idle' | 'checking' | 'allowed' | 'denied' | 'error';
+
+export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [verificationTick, setVerificationTick] = useState(0);
+  const [accessStatus, setAccessStatus] = useState<AccessStatus>('idle');
+  const [accessRole, setAccessRole] = useState<AccessRole>('user');
+  const [accessErrorMsg, setAccessErrorMsg] = useState<string | null>(null);
+  const [accessCheckTick, setAccessCheckTick] = useState(0);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [cloudOffline, setCloudOffline] = useState(false);
+  const [retryCloudSyncTick, setRetryCloudSyncTick] = useState(0);
+  const [asyncError, setAsyncError] = useState<Error | null>(null);
+
+  if (asyncError) {
+    throw asyncError;
+  }
+
+  const initialState = useMemo(() => loadInitialState(), []);
+  const [sheets, setSheets] = useState<DailyShoppingSheet[]>(initialState.sheets);
+  const [activeSheetId, setActiveSheetId] = useState<string>(initialState.activeId);
+  const [monthlyStockStore, setMonthlyStockStore] = useState<MonthlyStockStore>(
+    () => loadMonthlyStockStore()
+  );
+  const [karyawanRusakStore, setKaryawanRusakStore] =
+    useState<KaryawanAndRusakStore>(() => loadKaryawanRusakStore());
+  const [matangSambalStore, setMatangSambalStore] =
+    useState<MatangSambalStore>(() => loadMatangSambalStore());
+  const [monitoringStokStore, setMonitoringStokStore] =
+    useState<StockMonitoringStore>(() => loadMonitoringStokStore());
+  const [daftarHargaItems, setDaftarHargaItems] = useState<PriceListItem[]>(
+    () => loadDaftarHarga()
+  );
+  const [hppSayuranRecipes, setHppSayuranRecipes] = useState<HppRecipe[]>(() =>
+    loadHppSayuranRecipes()
+  );
+  const [hppSambalData, setHppSambalData] = useState<HppSambalData>(() =>
+    loadHppSambalData()
+  );
+  const [hppLaukData, setHppLaukData] = useState<HppLaukData>(() =>
+    loadHppLaukData()
+  );
+  const [hppNaskotPackages, setHppNaskotPackages] = useState<NaskotPackage[]>(
+    () => loadHppNaskotPackages()
+  );
+  const [pimpinanPayrollStore, setPimpinanPayrollStore] =
+    useState<PimpinanPayrollStore>({});
+  const [pimpinanMonthKey, setPimpinanMonthKey] = useState<string>('2026-11');
+
+  const [activeTab, setActiveTab] = useState<ActiveTab>('home');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const [selectedCategory, setSelectedCategory] = useState<CategoryId | 'all'>(
+    'sayuran'
+  );
+  const [searchQuery, setSearchQuery] = useState('');
+  const [itemFilter, setItemFilter] = useState<ItemFilter>('all');
+
+  const [copiedWA, setCopiedWA] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [editingModal, setEditingModal] = useState(false);
+
+  const activeSheet = useMemo(() => {
+    return sheets.find((s) => s.id === activeSheetId) ?? sheets[0];
+  }, [sheets, activeSheetId]);
+
+  const [monthKey, setMonthKey] = useState<string>(() =>
+    activeSheet.dateISO.slice(0, 7)
+  );
+  const [stokAkhirBeliMode, setStokAkhirBeliMode] =
+    useState<StokAkhirBeliMode>('avg');
+
+  const isCloudHydratedRef = useRef(false);
+  const existingMonthDocsRef = useRef<Set<string>>(new Set());
+  const existingConfigDocsRef = useRef<Set<string>>(new Set());
+  const dirtyMonthsRef = useRef<Set<string>>(new Set());
+  const dirtyConfigsRef = useRef<Set<WorkspaceConfigId>>(new Set());
+  const syncTimerRef = useRef<number | null>(null);
+  const existingPimpinanDocsRef = useRef<Set<string>>(new Set());
+  const dirtyPimpinanMonthsRef = useRef<Set<string>>(new Set());
+  const pimpinanSyncTimerRef = useRef<number | null>(null);
+  const pimpinanStoreRef = useRef<PimpinanPayrollStore>(pimpinanPayrollStore);
+  pimpinanStoreRef.current = pimpinanPayrollStore;
+
+  const stateRef = useRef({
+    sheets,
+    monthlyStockStore,
+    matangSambalStore,
+    karyawanRusakStore,
+    monitoringStokStore,
+    daftarHargaItems,
+    hppSayuranRecipes,
+    hppSambalData,
+    hppLaukData,
+    hppNaskotPackages,
+  });
+
+  stateRef.current = {
+    sheets,
+    monthlyStockStore,
+    matangSambalStore,
+    karyawanRusakStore,
+    monitoringStokStore,
+    daftarHargaItems,
+    hppSayuranRecipes,
+    hppSambalData,
+    hppLaukData,
+    hppNaskotPackages,
+  };
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        isCloudHydratedRef.current = false;
+        setAccessStatus('idle');
+        setAccessRole('user');
+        setAccessErrorMsg(null);
+        setCloudOffline(false);
+        setPimpinanPayrollStore({});
+        existingMonthDocsRef.current = new Set();
+        existingConfigDocsRef.current = new Set();
+        dirtyMonthsRef.current = new Set();
+        dirtyConfigsRef.current = new Set();
+        existingPimpinanDocsRef.current = new Set();
+        dirtyPimpinanMonthsRef.current = new Set();
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  const uid = user?.uid ?? null;
+  const isEmailVerified = Boolean(user?.emailVerified);
+
+  const handleSignOut = useCallback(async () => {
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    if (pimpinanSyncTimerRef.current !== null) {
+      window.clearTimeout(pimpinanSyncTimerRef.current);
+      pimpinanSyncTimerRef.current = null;
+    }
+    isCloudHydratedRef.current = false;
+    dirtyMonthsRef.current.clear();
+    dirtyConfigsRef.current.clear();
+    dirtyPimpinanMonthsRef.current.clear();
+    existingPimpinanDocsRef.current = new Set();
+    setPimpinanPayrollStore({});
+    clearOperationalLocalStorage();
+    setAccessStatus('idle');
+    setAccessRole('user');
+    setAccessErrorMsg(null);
+    setCloudOffline(false);
+    setActiveTab('home');
+    await signOut(auth);
+  }, []);
+
+  const handleVerifiedRefresh = useCallback(async (): Promise<boolean> => {
+    const current = auth.currentUser;
+    if (!current) return false;
+    await current.reload();
+    if (current.emailVerified) {
+      await current.getIdToken(true);
+      setUser(current);
+      setVerificationTick((t) => t + 1);
+      return true;
+    }
+    return false;
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !uid || !user || !isEmailVerified) return;
+    let cancelled = false;
+    setAccessStatus('checking');
+    setAccessErrorMsg(null);
+
+    checkAccountAccess(user)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.allowed) {
+          setAccessRole(res.role);
+          setAccessStatus('allowed');
+        } else {
+          isCloudHydratedRef.current = false;
+          clearOperationalLocalStorage();
+          setPimpinanPayrollStore({});
+          setAccessRole('user');
+          setAccessStatus('denied');
+        }
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        isCloudHydratedRef.current = false;
+        setPimpinanPayrollStore({});
+        setAccessRole('user');
+        setAccessStatus('error');
+        setAccessErrorMsg(
+          isFirestoreOfflineError(err)
+            ? 'Server database belum merespons saat memverifikasi izin akun Anda. Periksa koneksi internet lalu coba lagi.'
+            : 'Gagal memverifikasi hak akses akun Anda. Silakan coba lagi.'
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, uid, user, isEmailVerified, verificationTick, accessCheckTick]);
+
+  useEffect(() => {
+    if (accessStatus !== 'error' || !uid || !isEmailVerified) return;
+    const onOnline = () => {
+      setAccessCheckTick((t) => t + 1);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [accessStatus, uid, isEmailVerified]);
+
+  useEffect(() => {
+    if (accessRole !== 'pimpinan' && activeTab === 'pimpinan_gaji') {
+      setActiveTab('home');
+    }
+    if (accessRole !== 'admin' && activeTab === 'akses_akun') {
+      setActiveTab('home');
+    }
+  }, [accessRole, activeTab]);
+
+  useEffect(() => {
+    if (
+      !authReady ||
+      !uid ||
+      !user ||
+      !isEmailVerified ||
+      accessStatus !== 'allowed'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    isCloudHydratedRef.current = false;
+    setWorkspaceLoading(true);
+
+    const workspacePromise = loadOrSeedWorkspace(user, accessRole);
+    const pimpinanPromise =
+      accessRole === 'pimpinan'
+        ? loadOrSeedPimpinanPayrollStore(user)
+        : Promise.resolve(null);
+
+    Promise.all([workspacePromise, pimpinanPromise])
+      .then(([loaded, pimpinanLoaded]) => {
+        if (cancelled) return;
+        existingMonthDocsRef.current = loaded.existingMonthDocs;
+        existingConfigDocsRef.current = loaded.existingConfigDocs;
+        setSheets(loaded.sheets);
+        const savedId = localStorage.getItem(ACTIVE_ID_KEY);
+        const matchingSheet = loaded.sheets.find((s) => s.id === savedId);
+        const nextActive = matchingSheet ?? loaded.sheets[0];
+        if (nextActive) {
+          setActiveSheetId(nextActive.id);
+          setMonthKey(nextActive.dateISO.slice(0, 7));
+        }
+        setMonthlyStockStore(loaded.monthlyStockStore);
+        setMatangSambalStore(loaded.matangSambalStore);
+        setKaryawanRusakStore(loaded.karyawanRusakStore);
+        setMonitoringStokStore(loaded.monitoringStokStore);
+        setDaftarHargaItems(loaded.daftarHargaItems);
+        setHppSayuranRecipes(loaded.hppSayuranRecipes);
+        setHppSambalData(loaded.hppSambalData);
+        setHppLaukData(loaded.hppLaukData);
+        setHppNaskotPackages(loaded.hppNaskotPackages);
+
+        if (accessRole === 'pimpinan' && pimpinanLoaded) {
+          existingPimpinanDocsRef.current = pimpinanLoaded.existingDocs;
+          setPimpinanPayrollStore(pimpinanLoaded.store);
+          const sortedMonths = Object.keys(pimpinanLoaded.store).sort((a, b) =>
+            b.localeCompare(a)
+          );
+          if (sortedMonths.length > 0) {
+            setPimpinanMonthKey(sortedMonths[0]);
+          }
+          try {
+            localStorage.setItem(
+              PIMPINAN_PAYROLL_KEY,
+              JSON.stringify(pimpinanLoaded.store)
+            );
+          } catch {
+            // Ignore storage quota errors
+          }
+          setActiveTab((prev) => (prev === 'home' ? 'pimpinan_gaji' : prev));
+        } else {
+          existingPimpinanDocsRef.current = new Set();
+          setPimpinanPayrollStore({});
+          try {
+            localStorage.removeItem(PIMPINAN_PAYROLL_KEY);
+          } catch {
+            // Ignore storage errors
+          }
+        }
+
+        isCloudHydratedRef.current = true;
+        setCloudOffline(false);
+        setWorkspaceLoading(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setWorkspaceLoading(false);
+        if (isFirestoreOfflineError(err)) {
+          setCloudOffline(true);
+          return;
+        }
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    authReady,
+    uid,
+    user,
+    isEmailVerified,
+    accessStatus,
+    accessRole,
+    verificationTick,
+    retryCloudSyncTick,
+  ]);
+
+  const scheduleCloudSync = useCallback(() => {
+    if (!uid || !isCloudHydratedRef.current) return;
+    if (syncTimerRef.current !== null) {
+      window.clearTimeout(syncTimerRef.current);
+    }
+    syncTimerRef.current = window.setTimeout(async () => {
+      syncTimerRef.current = null;
+      const monthsToSave = Array.from(dirtyMonthsRef.current);
+      const configsToSave = Array.from(dirtyConfigsRef.current);
+      dirtyMonthsRef.current.clear();
+      dirtyConfigsRef.current.clear();
+
+      const snap = stateRef.current;
+      try {
+        for (const mk of monthsToSave) {
+          await saveMonthToFirestore(
+            uid,
+            mk,
+            snap.sheets,
+            snap.monthlyStockStore,
+            snap.matangSambalStore,
+            snap.karyawanRusakStore,
+            snap.monitoringStokStore,
+            existingMonthDocsRef.current
+          );
+        }
+        for (const cfgId of configsToSave) {
+          if (cfgId === 'daftar_harga') {
+            await saveConfigToFirestore(
+              uid,
+              cfgId,
+              { items: snap.daftarHargaItems },
+              existingConfigDocsRef.current
+            );
+          } else if (cfgId === 'hpp_sayuran') {
+            await saveConfigToFirestore(
+              uid,
+              cfgId,
+              { recipes: snap.hppSayuranRecipes },
+              existingConfigDocsRef.current
+            );
+          } else if (cfgId === 'hpp_sambal') {
+            await saveConfigToFirestore(
+              uid,
+              cfgId,
+              { payload: snap.hppSambalData },
+              existingConfigDocsRef.current
+            );
+          } else if (cfgId === 'hpp_lauk') {
+            await saveConfigToFirestore(
+              uid,
+              cfgId,
+              { payload: snap.hppLaukData },
+              existingConfigDocsRef.current
+            );
+          } else if (cfgId === 'hpp_naskot') {
+            await saveConfigToFirestore(
+              uid,
+              cfgId,
+              { packages: snap.hppNaskotPackages },
+              existingConfigDocsRef.current
+            );
+          }
+        }
+        setCloudOffline(false);
+      } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          for (const mk of monthsToSave) {
+            dirtyMonthsRef.current.add(mk);
+          }
+          for (const cfgId of configsToSave) {
+            dirtyConfigsRef.current.add(cfgId);
+          }
+          setCloudOffline(true);
+          return;
+        }
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }, 1500);
+  }, [uid]);
+
+  const schedulePimpinanSync = useCallback(() => {
+    if (
+      !user ||
+      accessRole !== 'pimpinan' ||
+      !isCloudHydratedRef.current
+    ) {
+      return;
+    }
+    if (pimpinanSyncTimerRef.current !== null) {
+      window.clearTimeout(pimpinanSyncTimerRef.current);
+    }
+    pimpinanSyncTimerRef.current = window.setTimeout(async () => {
+      pimpinanSyncTimerRef.current = null;
+      const monthsToSave = Array.from(dirtyPimpinanMonthsRef.current);
+      dirtyPimpinanMonthsRef.current.clear();
+      const storeSnap = pimpinanStoreRef.current;
+
+      try {
+        for (const mk of monthsToSave) {
+          const monthData = storeSnap[mk];
+          if (!monthData) continue;
+          await savePimpinanPayrollMonthToFirestore(
+            user,
+            monthData,
+            existingPimpinanDocsRef.current
+          );
+        }
+        setCloudOffline(false);
+      } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          for (const mk of monthsToSave) {
+            dirtyPimpinanMonthsRef.current.add(mk);
+          }
+          setCloudOffline(true);
+          return;
+        }
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    }, 1200);
+  }, [user, accessRole]);
+
+  const handleRetryCloudSync = useCallback(() => {
+    if (!uid || !isEmailVerified) return;
+    setCloudOffline(false);
+    if (!isCloudHydratedRef.current) {
+      setRetryCloudSyncTick((t) => t + 1);
+    } else {
+      scheduleCloudSync();
+      if (accessRole === 'pimpinan') {
+        schedulePimpinanSync();
+      }
+    }
+  }, [uid, isEmailVerified, accessRole, scheduleCloudSync, schedulePimpinanSync]);
+
+  useEffect(() => {
+    if (!cloudOffline || !uid || !isEmailVerified) return;
+    const onOnline = () => {
+      handleRetryCloudSync();
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [cloudOffline, uid, isEmailVerified, handleRetryCloudSync]);
+
+  useEffect(() => {
+    return () => {
+      if (syncTimerRef.current !== null) {
+        window.clearTimeout(syncTimerRef.current);
+      }
+      if (pimpinanSyncTimerRef.current !== null) {
+        window.clearTimeout(pimpinanSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const markMonthDirty = useCallback(
+    (mk: string) => {
+      if (!mk || !isCloudHydratedRef.current) return;
+      dirtyMonthsRef.current.add(mk.slice(0, 7));
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync]
+  );
+
+  const markConfigDirty = useCallback(
+    (cfgId: WorkspaceConfigId) => {
+      if (!isCloudHydratedRef.current) return;
+      dirtyConfigsRef.current.add(cfgId);
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync]
+  );
+
+  const markPimpinanMonthDirty = useCallback(
+    (mk: string) => {
+      if (
+        !mk ||
+        accessRole !== 'pimpinan' ||
+        !isCloudHydratedRef.current
+      ) {
+        return;
+      }
+      dirtyPimpinanMonthsRef.current.add(mk.slice(0, 7));
+      schedulePimpinanSync();
+    },
+    [accessRole, schedulePimpinanSync]
+  );
+
+  useEffect(() => {
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole !== 'pimpinan' ||
+      !isCloudHydratedRef.current
+    ) {
+      return;
+    }
+    try {
+      localStorage.setItem(
+        PIMPINAN_PAYROLL_KEY,
+        JSON.stringify(pimpinanPayrollStore)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [pimpinanPayrollStore, accessStatus, accessRole]);
+
+  const availablePimpinanMonths = useMemo(() => {
+    const keys = new Set(Object.keys(pimpinanPayrollStore));
+    if (keys.size === 0) {
+      for (const mk of Object.keys(createInitialPimpinanPayrollStore())) {
+        keys.add(mk);
+      }
+    }
+    if (pimpinanMonthKey) keys.add(pimpinanMonthKey);
+    return Array.from(keys).sort((a, b) => b.localeCompare(a));
+  }, [pimpinanPayrollStore, pimpinanMonthKey]);
+
+  const activePimpinanMonthData = useMemo(() => {
+    if (pimpinanPayrollStore[pimpinanMonthKey]) {
+      return pimpinanPayrollStore[pimpinanMonthKey];
+    }
+    const seed = createInitialPimpinanPayrollStore();
+    return (
+      seed[pimpinanMonthKey] ??
+      createDefaultPimpinanPayrollMonth(pimpinanMonthKey)
+    );
+  }, [pimpinanPayrollStore, pimpinanMonthKey]);
+
+  const handleUpdatePimpinanMonthData = useCallback(
+    (
+      targetMonth: string,
+      updater: (prev: PimpinanPayrollMonthData) => PimpinanPayrollMonthData
+    ) => {
+      if (accessRole !== 'pimpinan') return;
+      setPimpinanPayrollStore((prev) => {
+        const seed = createInitialPimpinanPayrollStore();
+        const current =
+          prev[targetMonth] ??
+          seed[targetMonth] ??
+          createDefaultPimpinanPayrollMonth(targetMonth);
+        return {
+          ...prev,
+          [targetMonth]: updater(current),
+        };
+      });
+      markPimpinanMonthDirty(targetMonth);
+    },
+    [accessRole, markPimpinanMonthDirty]
+  );
+
+  const handleCreatePimpinanMonth = useCallback(
+    (newMonthKey: string) => {
+      if (accessRole !== 'pimpinan' || !/^\d{4}-\d{2}$/.test(newMonthKey)) {
+        return;
+      }
+      setPimpinanPayrollStore((prev) => {
+        if (prev[newMonthKey]) return prev;
+        const latestKey = Object.keys(prev).sort((a, b) =>
+          b.localeCompare(a)
+        )[0];
+        const template = latestKey ? prev[latestKey] : undefined;
+        return {
+          ...prev,
+          [newMonthKey]: createDefaultPimpinanPayrollMonth(
+            newMonthKey,
+            template
+          ),
+        };
+      });
+      setPimpinanMonthKey(newMonthKey);
+      markPimpinanMonthDirty(newMonthKey);
+    },
+    [accessRole, markPimpinanMonthDirty]
+  );
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(sheets.map(compactDailySheet))
+      );
+      localStorage.setItem(ACTIVE_ID_KEY, activeSheetId);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [sheets, activeSheetId, accessStatus]);
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(
+        MONTHLY_STOCK_KEY,
+        JSON.stringify(monthlyStockStore)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [monthlyStockStore, accessStatus]);
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(
+        KARYAWAN_RUSAK_KEY,
+        JSON.stringify(karyawanRusakStore)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [karyawanRusakStore, accessStatus]);
+
+  const activeKaryawanRusakData = useMemo(
+    () =>
+      karyawanRusakStore[monthKey] ??
+      createDefaultKaryawanAndRusakData(monthKey),
+    [karyawanRusakStore, monthKey]
+  );
+
+  const handleUpdateKaryawanRusakData = (
+    targetMonth: string,
+    updater: (prev: KaryawanAndRusakMonthData) => KaryawanAndRusakMonthData
+  ) => {
+    setKaryawanRusakStore((prev) => {
+      const current =
+        prev[targetMonth] ?? createDefaultKaryawanAndRusakData(targetMonth);
+      return {
+        ...prev,
+        [targetMonth]: updater(current),
+      };
+    });
+    markMonthDirty(targetMonth);
+  };
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(
+        MATANG_SAMBAL_KEY,
+        JSON.stringify(matangSambalStore)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [matangSambalStore, accessStatus]);
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(
+        DAFTAR_HARGA_KEY,
+        JSON.stringify(daftarHargaItems)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [daftarHargaItems, accessStatus]);
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(HPP_SAYURAN_KEY, JSON.stringify(hppSayuranRecipes));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hppSayuranRecipes, accessStatus]);
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(HPP_SAMBAL_KEY, JSON.stringify(hppSambalData));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hppSambalData, accessStatus]);
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(HPP_LAUK_KEY, JSON.stringify(hppLaukData));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hppLaukData, accessStatus]);
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(HPP_NASKOT_KEY, JSON.stringify(hppNaskotPackages));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [hppNaskotPackages, accessStatus]);
+
+  const activeMatangSambalData = useMemo(() => {
+    if (matangSambalStore[monthKey]) {
+      return matangSambalStore[monthKey];
+    }
+    const prevKey = getPreviousMonthKey(monthKey);
+    return createDefaultMatangSambalMonthData(
+      prevKey ? matangSambalStore[prevKey] : undefined
+    );
+  }, [matangSambalStore, monthKey]);
+
+  const handleUpdateMatangSambalData = (
+    targetMonth: string,
+    updater: (prev: MatangSambalMonthData) => MatangSambalMonthData
+  ) => {
+    setMatangSambalStore((prev) => {
+      const prevKey = getPreviousMonthKey(targetMonth);
+      const current =
+        prev[targetMonth] ??
+        createDefaultMatangSambalMonthData(
+          prevKey ? prev[prevKey] : undefined
+        );
+      return {
+        ...prev,
+        [targetMonth]: updater(current),
+      };
+    });
+    markMonthDirty(targetMonth);
+  };
+
+  useEffect(() => {
+    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    try {
+      localStorage.setItem(
+        MONITORING_STOK_KEY,
+        JSON.stringify(monitoringStokStore)
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [monitoringStokStore, accessStatus]);
+
+  const prevMonitoringStokData = useMemo(() => {
+    const prevKey = getPreviousMonthKey(monthKey);
+    return prevKey ? monitoringStokStore[prevKey] : undefined;
+  }, [monitoringStokStore, monthKey]);
+
+  const activeMonitoringStokData = useMemo(() => {
+    if (monitoringStokStore[monthKey]) {
+      return monitoringStokStore[monthKey];
+    }
+    return createDefaultStockMonitoringMonthData(prevMonitoringStokData);
+  }, [monitoringStokStore, monthKey, prevMonitoringStokData]);
+
+  const handleUpdateMonitoringStokData = (
+    targetMonth: string,
+    updater: (prev: StockMonitoringMonthData) => StockMonitoringMonthData
+  ) => {
+    setMonitoringStokStore((prev) => {
+      const prevKey = getPreviousMonthKey(targetMonth);
+      const prevData = prevKey ? prev[prevKey] : undefined;
+      const current =
+        prev[targetMonth] ?? createDefaultStockMonitoringMonthData(prevData);
+      return {
+        ...prev,
+        [targetMonth]: updater(current),
+      };
+    });
+    markMonthDirty(targetMonth);
+  };
+
+  const handleUpdateDaftarHarga: React.Dispatch<
+    React.SetStateAction<PriceListItem[]>
+  > = (next) => {
+    setDaftarHargaItems(next);
+    markConfigDirty('daftar_harga');
+  };
+
+  const handleUpdateHppSayuran: React.Dispatch<
+    React.SetStateAction<HppRecipe[]>
+  > = (next) => {
+    setHppSayuranRecipes(next);
+    markConfigDirty('hpp_sayuran');
+  };
+
+  const handleUpdateHppSambal: React.Dispatch<
+    React.SetStateAction<HppSambalData>
+  > = (next) => {
+    setHppSambalData(next);
+    markConfigDirty('hpp_sambal');
+  };
+
+  const handleUpdateHppLauk: React.Dispatch<
+    React.SetStateAction<HppLaukData>
+  > = (next) => {
+    setHppLaukData(next);
+    markConfigDirty('hpp_lauk');
+  };
+
+  const handleUpdateHppNaskot: React.Dispatch<
+    React.SetStateAction<NaskotPackage[]>
+  > = (next) => {
+    setHppNaskotPackages(next);
+    markConfigDirty('hpp_naskot');
+  };
+
+  const totals = useMemo(() => computeSheetTotals(activeSheet), [activeSheet]);
+
+  const updateActiveSheet = (
+    updater: (prev: DailyShoppingSheet) => DailyShoppingSheet
+  ) => {
+    setSheets((prevSheets) =>
+      prevSheets.map((s) =>
+        s.id === activeSheet.id
+          ? { ...updater(s), updatedAt: new Date().toISOString() }
+          : s
+      )
+    );
+    markMonthDirty(activeSheet.dateISO.slice(0, 7));
+  };
+
+  const handleUpdateItem = (itemId: string, patch: Partial<ShoppingItem>) => {
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      items: sheet.items.map((item) =>
+        item.id === itemId ? { ...item, ...patch } : item
+      ),
+    }));
+  };
+
+  const handleAddItem = (
+    categoryId: CategoryId,
+    name: string,
+    unit: string
+  ) => {
+    const newItem: ShoppingItem = {
+      id: `${categoryId}_custom_${Date.now()}`,
+      categoryId,
+      name,
+      unit,
+      sisa: '',
+      beli: '',
+      jml: 0,
+      isCustom: true,
+    };
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      items: [...sheet.items, newItem],
+    }));
+  };
+
+  const handleRemoveItem = (itemId: string) => {
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      items: sheet.items.filter((item) => item.id !== itemId),
+    }));
+  };
+
+  const handleUpdateDate = (newDateISO: string) => {
+    if (!newDateISO) return;
+    const oldMonth = activeSheet.dateISO.slice(0, 7);
+    const newMonth = newDateISO.slice(0, 7);
+    setMonthKey(newMonth);
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      dateISO: newDateISO,
+      dateLabel: formatIndonesianDateLabel(newDateISO),
+    }));
+    if (oldMonth !== newMonth) {
+      markMonthDirty(oldMonth);
+      markMonthDirty(newMonth);
+    }
+  };
+
+  const handleUpdateExtra = (patch: Partial<ExtraExpenses>) => {
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      extraExpenses: { ...sheet.extraExpenses, ...patch },
+    }));
+  };
+
+  const handleUpdateModal = (modalBelanja: number) => {
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      modalBelanja,
+    }));
+  };
+
+  const handleUpdateSignOff = (patch: Partial<SignOff>) => {
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      signOff: { ...sheet.signOff, ...patch },
+    }));
+  };
+
+  const handleResetSheetValues = () => {
+    updateActiveSheet((sheet) => ({
+      ...sheet,
+      items: sheet.items.map((item) => ({
+        ...item,
+        sisa: '',
+        beli: '',
+        jml: 0,
+      })),
+      extraExpenses: {
+        belanjaSore: 0,
+        bensin: 0,
+        parkir: 0,
+        uangMakan: 0,
+      },
+      modalBelanja: 0,
+    }));
+    setConfirmReset(false);
+  };
+
+  const handleCopyWhatsApp = async () => {
+    const summary = buildWhatsAppSummary(activeSheet);
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedWA(true);
+      window.setTimeout(() => setCopiedWA(false), 2000);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = summary;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopiedWA(true);
+      window.setTimeout(() => setCopiedWA(false), 2000);
+    }
+  };
+
+  const appendMonthCustomItems = (
+    sheet: DailyShoppingSheet,
+    store: MonthlyStockStore
+  ): DailyShoppingSheet => {
+    const monthMeta = store[sheet.dateISO.slice(0, 7)];
+    if (!monthMeta) return sheet;
+    const existingIds = new Set(sheet.items.map((i) => i.id));
+    const extras: ShoppingItem[] = [];
+    for (const [itemId, meta] of Object.entries(monthMeta)) {
+      if (meta.isDeleted || !meta.customCategoryId || !meta.customName?.trim()) {
+        continue;
+      }
+      if (!existingIds.has(itemId)) {
+        extras.push({
+          id: itemId,
+          categoryId: meta.customCategoryId,
+          name: meta.customName.trim(),
+          unit: meta.customUnit?.trim() || 'pcs',
+          sisa: '',
+          beli: '',
+          jml: 0,
+          isCustom: true,
+        });
+      }
+    }
+    if (extras.length === 0) return sheet;
+    return {
+      ...sheet,
+      items: [...sheet.items, ...extras],
+    };
+  };
+
+  const handleCreateNewSheet = () => {
+    const today = getTodayISO();
+    const fresh = appendMonthCustomItems(
+      createBlankSheet(today),
+      monthlyStockStore
+    );
+    setSheets((prev) => [fresh, ...prev]);
+    setActiveSheetId(fresh.id);
+    setMonthKey(today.slice(0, 7));
+    setActiveTab('input');
+    markMonthDirty(today.slice(0, 7));
+  };
+
+  const handleDuplicateSheet = (source: DailyShoppingSheet) => {
+    const today = getTodayISO();
+    const copy: DailyShoppingSheet = {
+      ...source,
+      id: `sheet_${today}_${Date.now()}`,
+      dateISO: today,
+      dateLabel: formatIndonesianDateLabel(today),
+      items: source.items.map((item) => ({ ...item })),
+      extraExpenses: { ...source.extraExpenses },
+      signOff: { ...source.signOff },
+      updatedAt: new Date().toISOString(),
+    };
+    setSheets((prev) => [copy, ...prev]);
+    setActiveSheetId(copy.id);
+    setMonthKey(today.slice(0, 7));
+    setActiveTab('input');
+    markMonthDirty(today.slice(0, 7));
+  };
+
+  const handleDeleteSheet = (id: string) => {
+    const target = sheets.find((s) => s.id === id);
+    setSheets((prev) => {
+      const next = prev.filter((s) => s.id !== id);
+      if (next.length === 0) {
+        const fresh = createBlankSheet(getTodayISO());
+        setActiveSheetId(fresh.id);
+        return [fresh];
+      }
+      if (id === activeSheetId) {
+        setActiveSheetId(next[0].id);
+      }
+      return next;
+    });
+    if (target) {
+      markMonthDirty(target.dateISO.slice(0, 7));
+    }
+  };
+
+  const handleUpdateMonthlyStockMeta = (
+    targetMonth: string,
+    itemId: string,
+    patch: Partial<MonthlyItemStockMeta>
+  ) => {
+    setMonthlyStockStore((prev) => {
+      const monthMap = prev[targetMonth] ?? {};
+      const current = monthMap[itemId] ?? {
+        stokAwal: 0,
+        pakaiTarget: 0,
+        stokAkhirOverride: null,
+        hargaOverride: null,
+      };
+      return {
+        ...prev,
+        [targetMonth]: {
+          ...monthMap,
+          [itemId]: { ...current, ...patch },
+        },
+      };
+    });
+    markMonthDirty(targetMonth);
+  };
+
+  const handleResetManualStokAwal = (targetMonth: string) => {
+    setMonthlyStockStore((prev) => {
+      const monthMap = { ...(prev[targetMonth] ?? {}) };
+      for (const itemId of Object.keys(monthMap)) {
+        monthMap[itemId] = {
+          ...monthMap[itemId],
+          stokAwalOverride: null,
+        };
+      }
+      return {
+        ...prev,
+        [targetMonth]: monthMap,
+      };
+    });
+    markMonthDirty(targetMonth);
+  };
+
+  const handleUpdateDailyCellFromMonthly = (
+    dateISO: string,
+    itemId: string,
+    categoryId: CategoryId,
+    name: string,
+    unit: string,
+    patch: { beli?: string; jml?: number }
+  ) => {
+    setSheets((prev) => {
+      const existingIdx = prev.findIndex((s) => s.dateISO === dateISO);
+      if (existingIdx !== -1) {
+        return prev.map((sheet, idx) => {
+          if (idx !== existingIdx) return sheet;
+          const hasItem = sheet.items.some((i) => i.id === itemId);
+          const nextItems = hasItem
+            ? sheet.items.map((i) =>
+                i.id === itemId ? { ...i, ...patch } : i
+              )
+            : [
+                ...sheet.items,
+                {
+                  id: itemId,
+                  categoryId,
+                  name,
+                  unit,
+                  sisa: '',
+                  beli: patch.beli ?? '',
+                  jml: patch.jml ?? 0,
+                  isCustom: true,
+                },
+              ];
+          return {
+            ...sheet,
+            items: nextItems,
+            updatedAt: new Date().toISOString(),
+          };
+        });
+      }
+
+      const newSheet = createBlankSheet(dateISO);
+      const hasItem = newSheet.items.some((i) => i.id === itemId);
+      newSheet.items = hasItem
+        ? newSheet.items.map((i) => (i.id === itemId ? { ...i, ...patch } : i))
+        : [
+            ...newSheet.items,
+            {
+              id: itemId,
+              categoryId,
+              name,
+              unit,
+              sisa: '',
+              beli: patch.beli ?? '',
+              jml: patch.jml ?? 0,
+              isCustom: true,
+            },
+          ];
+      return [newSheet, ...prev];
+    });
+    markMonthDirty(dateISO.slice(0, 7));
+  };
+
+  const handleAddMonthlyItem = (
+    targetMonth: string,
+    payload: {
+      categoryId: CategoryId;
+      name: string;
+      unit: string;
+      stokAwal?: number;
+      pakaiTarget?: number;
+      hargaSatuan?: number;
+    }
+  ) => {
+    const cleanName = payload.name.trim();
+    const cleanUnit = payload.unit.trim() || 'pcs';
+    if (!cleanName) return;
+
+    const itemId = `${payload.categoryId}_custom_${Date.now()}`;
+
+    setMonthlyStockStore((prev) => {
+      const monthMap = prev[targetMonth] ?? {};
+      return {
+        ...prev,
+        [targetMonth]: {
+          ...monthMap,
+          [itemId]: {
+            stokAwal: 0,
+            stokAwalOverride:
+              payload.stokAwal !== undefined && payload.stokAwal > 0
+                ? payload.stokAwal
+                : null,
+            pakaiTarget:
+              payload.pakaiTarget !== undefined && payload.pakaiTarget > 0
+                ? payload.pakaiTarget
+                : 0,
+            stokAkhirOverride: null,
+            hargaOverride:
+              payload.hargaSatuan !== undefined && payload.hargaSatuan > 0
+                ? payload.hargaSatuan
+                : null,
+            customCategoryId: payload.categoryId,
+            customName: cleanName,
+            customUnit: cleanUnit,
+            isCustom: true,
+          },
+        },
+      };
+    });
+
+    setSheets((prev) =>
+      prev.map((sheet) => {
+        if (!sheet.dateISO.startsWith(targetMonth)) return sheet;
+        if (sheet.items.some((i) => i.id === itemId)) return sheet;
+        return {
+          ...sheet,
+          items: [
+            ...sheet.items,
+            {
+              id: itemId,
+              categoryId: payload.categoryId,
+              name: cleanName,
+              unit: cleanUnit,
+              sisa: '',
+              beli: '',
+              jml: 0,
+              isCustom: true,
+            },
+          ],
+          updatedAt: new Date().toISOString(),
+        };
+      })
+    );
+    markMonthDirty(targetMonth);
+  };
+
+  const handleRemoveMonthlyItem = (targetMonth: string, itemId: string) => {
+    setMonthlyStockStore((prev) => {
+      const monthMap = { ...(prev[targetMonth] ?? {}) };
+      const existing = monthMap[itemId];
+      monthMap[itemId] = {
+        ...(existing ?? { stokAwal: 0, pakaiTarget: 0 }),
+        isDeleted: true,
+      };
+      return {
+        ...prev,
+        [targetMonth]: monthMap,
+      };
+    });
+
+    setSheets((prev) =>
+      prev.map((sheet) => {
+        if (!sheet.dateISO.startsWith(targetMonth)) return sheet;
+        const nextItems = sheet.items.filter((i) => i.id !== itemId);
+        if (nextItems.length === sheet.items.length) return sheet;
+        return {
+          ...sheet,
+          items: nextItems,
+          updatedAt: new Date().toISOString(),
+        };
+      })
+    );
+    markMonthDirty(targetMonth);
+  };
+
+  const handleOpenDailySheetByDate = (dateISO: string) => {
+    const existing = sheets.find((s) => s.dateISO === dateISO);
+    if (existing) {
+      setActiveSheetId(existing.id);
+    } else {
+      const fresh = appendMonthCustomItems(
+        createBlankSheet(dateISO),
+        monthlyStockStore
+      );
+      setSheets((prev) => [fresh, ...prev]);
+      setActiveSheetId(fresh.id);
+      markMonthDirty(dateISO.slice(0, 7));
+    }
+    setActiveTab('input');
+  };
+
+  const handleExportPrimaryExcel = () => {
+    if (activeTab === 'monthly') {
+      const report = buildMonthlyReport(monthKey, sheets, monthlyStockStore);
+      exportMonthlyToExcel(report);
+    } else if (activeTab === 'stok_akhir') {
+      const report = buildMonthlyReport(monthKey, sheets, monthlyStockStore);
+      exportStokAkhirToExcel(report, stokAkhirBeliMode);
+    } else if (activeTab === 'rusak_karyawan') {
+      exportKaryawanRusakToExcel(
+        monthKey,
+        sheets,
+        monthlyStockStore,
+        activeKaryawanRusakData
+      );
+    } else if (activeTab === 'matang_sambal') {
+      exportMatangSambalToExcel(
+        monthKey,
+        matangSambalStore,
+        activeMatangSambalData
+      );
+    } else if (activeTab === 'monitoring_stok') {
+      exportMonitoringStokToExcel(
+        monthKey,
+        activeMonitoringStokData,
+        prevMonitoringStokData
+      );
+    } else if (activeTab === 'daftar_harga') {
+      exportDaftarHargaToExcel(
+        daftarHargaItems,
+        monthKey,
+        sheets,
+        monthlyStockStore
+      );
+    } else if (activeTab === 'hpp_sayuran') {
+      exportHppSayuranToExcel(
+        hppSayuranRecipes,
+        monthKey,
+        sheets,
+        monthlyStockStore,
+        true,
+        daftarHargaItems,
+        hppLaukData,
+        hppSambalData
+      );
+    } else if (activeTab === 'hpp_sambal') {
+      exportHppSambalToExcel(
+        hppSambalData,
+        monthKey,
+        sheets,
+        monthlyStockStore,
+        true,
+        daftarHargaItems
+      );
+    } else if (activeTab === 'hpp_lauk') {
+      exportHppLaukToExcel(
+        hppLaukData,
+        hppSambalData,
+        monthKey,
+        sheets,
+        monthlyStockStore,
+        true,
+        daftarHargaItems
+      );
+    } else if (activeTab === 'hpp_naskot') {
+      exportHppNaskotToExcel(
+        hppNaskotPackages,
+        hppSambalData,
+        monthKey,
+        sheets,
+        monthlyStockStore,
+        true,
+        daftarHargaItems,
+        hppLaukData,
+        hppSayuranRecipes
+      );
+    } else if (activeTab === 'pimpinan_gaji' && accessRole === 'pimpinan') {
+      exportPimpinanPayrollToExcel(activePimpinanMonthData);
+    } else {
+      exportSheetToExcel(activeSheet);
+    }
+  };
+
+  const handleDownloadJsonBackup = () => {
+    const backup = {
+      exportedAt: new Date().toISOString(),
+      exportedBy: user?.email ?? '',
+      role: accessRole,
+      data: {
+        penyetan234_shopping_sheets_v1: sheets.map(compactDailySheet),
+        penyetan234_monthly_stock_v1: monthlyStockStore,
+        penyetan234_karyawan_rusak_v1: karyawanRusakStore,
+        penyetan234_matang_sambal_v1: matangSambalStore,
+        penyetan234_monitoring_stok_v1: monitoringStokStore,
+        penyetan234_daftar_harga_v1: daftarHargaItems,
+        penyetan234_hpp_sayuran_v1: hppSayuranRecipes,
+        penyetan234_hpp_sambal_v1: hppSambalData,
+        penyetan234_hpp_lauk_v1: hppLaukData,
+        penyetan234_hpp_naskot_v1: hppNaskotPackages,
+        penyetan234_pimpinan_payroll_v1:
+          accessRole === 'pimpinan' ? pimpinanPayrollStore : null,
+      },
+    };
+    const blob = new Blob([JSON.stringify(backup, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `penyetan234_backup_${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const filteredCategories = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      return CATEGORIES;
+    }
+    if (selectedCategory === 'all') {
+      return CATEGORIES;
+    }
+    return CATEGORIES.filter((c) => c.id === selectedCategory);
+  }, [selectedCategory, searchQuery]);
+
+  const filterItem = (item: ShoppingItem): boolean => {
+    const q = searchQuery.trim().toLowerCase();
+    if (q && !item.name.toLowerCase().includes(q)) {
+      return false;
+    }
+    if (itemFilter === 'to_buy') {
+      return item.beli.trim() !== '' && item.beli.trim() !== '0';
+    }
+    if (itemFilter === 'has_nominal') {
+      return item.jml > 0;
+    }
+    if (itemFilter === 'low_stock') {
+      const s = item.sisa.trim().toLowerCase();
+      return item.name.trim() !== '' && (s === '' || s === '0' || s === 'habis');
+    }
+    return true;
+  };
+
+  const activeNavMeta =
+    NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+
+  const isDeficit = totals.sisaModal < 0;
+  const isSurplus = totals.sisaModal > 0;
+
+  const isCheckingAccess =
+    Boolean(user && user.emailVerified) &&
+    (accessStatus === 'idle' || accessStatus === 'checking');
+
+  if (
+    !authReady ||
+    isCheckingAccess ||
+    (user && accessStatus === 'allowed' && workspaceLoading)
+  ) {
+    return (
+      <div className="min-h-screen bg-[#f4f6f9] flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-xl px-6 py-5 text-center space-y-2 max-w-sm w-full">
+          <div className="w-7 h-7 border-2 border-teal-600 border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-slate-900">
+            {isCheckingAccess
+              ? 'Memeriksa izin akun terpilih...'
+              : workspaceLoading
+                ? 'Memuat data Penyetan 234...'
+                : 'Memeriksa sesi login...'}
+          </p>
+          <p className="text-xs text-slate-500">
+            {isCheckingAccess
+              ? 'Memastikan akun Anda terdaftar dalam daftar akses resmi.'
+              : 'Menyiapkan data belanja, stok akhir, dan HPP menu.'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user || !user.emailVerified || accessStatus !== 'allowed') {
+    return (
+      <LoginScreen
+        pendingVerificationUser={user && !user.emailVerified ? user : null}
+        deniedUser={
+          user && user.emailVerified && accessStatus === 'denied' ? user : null
+        }
+        accessErrorMsg={
+          user && user.emailVerified && accessStatus === 'error'
+            ? accessErrorMsg
+            : null
+        }
+        onVerifiedRefresh={handleVerifiedRefresh}
+        onRetryAccessCheck={() => setAccessCheckTick((t) => t + 1)}
+        onClearCachedAndSignOut={handleSignOut}
+      />
+    );
+  }
+
+  return (
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex bg-[#e8eef5] text-slate-900">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileMenuOpen && (
+        <div
+          onClick={() => setMobileMenuOpen(false)}
+          className="no-print fixed inset-0 z-40 bg-slate-950/50 lg:hidden"
+        />
+      )}
+
+      {/* Left Dark Slate Compact Sidebar */}
+      <aside
+        className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen bg-[#0f172a] border-r border-slate-800 text-slate-300 flex flex-col shrink-0 transition-transform duration-200 ${
+          mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        } ${sidebarOpen ? 'w-[212px]' : 'lg:hidden w-[212px]'}`}
+      >
+        {/* Sidebar Brand Top */}
+        <div className="h-14 px-3.5 flex items-center justify-between border-b border-slate-800">
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('home');
+              setMobileMenuOpen(false);
+            }}
+            className="text-xs font-bold tracking-tight text-white truncate"
+          >
+            PENYETAN 234
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarOpen(false);
+              setMobileMenuOpen(false);
+            }}
+            title="Sembunyikan menu"
+            className="p-1 text-slate-400 hover:text-white rounded transition-colors"
+          >
+            <ChevronsLeft className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Compact Grouped Vertical Navigation */}
+        <nav
+          aria-label="Menu utama"
+          className="flex-1 px-2.5 py-2 overflow-y-auto space-y-2.5"
+        >
+          {NAV_GROUPS.map((group) => {
+            const groupItems = NAV_ITEMS.filter(
+              (item) =>
+                item.group === group.id &&
+                (!item.adminOnly || accessRole === 'admin') &&
+                (!item.pimpinanOnly || accessRole === 'pimpinan')
+            );
+            if (groupItems.length === 0) return null;
+            return (
+              <div key={group.id} className="space-y-0.5">
+                <div className="px-2 pt-1 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  {group.title}
+                </div>
+                {groupItems.map(({ id, label, Icon }) => {
+                  const isActive = activeTab === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => {
+                        if (
+                          id === 'monthly' ||
+                          id === 'stok_akhir' ||
+                          id === 'matang_sambal' ||
+                          id === 'monitoring_stok' ||
+                          id === 'rusak_karyawan' ||
+                          id === 'daftar_harga' ||
+                          id === 'hpp_sayuran' ||
+                          id === 'hpp_sambal' ||
+                          id === 'hpp_lauk' ||
+                          id === 'hpp_naskot'
+                        ) {
+                          setMonthKey(activeSheet.dateISO.slice(0, 7));
+                        }
+                        setActiveTab(id);
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 text-left text-xs transition-colors ${
+                        isActive
+                          ? 'bg-teal-600 text-white font-semibold shadow-sm'
+                          : 'text-slate-300 hover:bg-slate-800/90 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate whitespace-nowrap">
+                        {label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </nav>
+
+        {/* Signed-in Operator Footer */}
+        <div className="p-3 border-t border-slate-800 space-y-2">
+          <div className="px-2">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-[11px] font-semibold text-white truncate">
+                {user.displayName ||
+                  (accessRole === 'pimpinan'
+                    ? 'Pimpinan'
+                    : accessRole === 'admin'
+                      ? 'Admin'
+                      : 'Operator')}
+              </span>
+              <span
+                className={`text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                  accessRole === 'pimpinan'
+                    ? 'bg-amber-500/20 text-amber-300'
+                    : accessRole === 'admin'
+                      ? 'bg-teal-500/20 text-teal-300'
+                      : 'bg-slate-800 text-slate-300'
+                }`}
+              >
+                {accessRole === 'pimpinan'
+                  ? 'Pimpinan'
+                  : accessRole === 'admin'
+                    ? 'Admin'
+                    : 'Operator'}
+              </span>
+            </div>
+            <div className="text-[10px] text-slate-400 truncate mt-0.5">
+              {user.email}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={handleDownloadJsonBackup}
+            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-teal-300 hover:bg-slate-800 hover:text-teal-200 transition-colors"
+          >
+            <Download className="w-3.5 h-3.5 shrink-0" />
+            <span>Backup JSON</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSignOut()}
+            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            <span>Keluar</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Right Workspace Column */}
+      <div className="flex-1 min-w-0 w-full flex flex-col">
+        {/* Top Bar */}
+        <header className="no-print sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-slate-300/80 shadow-[0_1px_2px_rgba(15,23,42,0.05)] px-3 sm:px-4 lg:px-6 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => {
+                if (window.innerWidth < 1024) {
+                  setMobileMenuOpen((v) => !v);
+                } else {
+                  setSidebarOpen((v) => !v);
+                }
+              }}
+              aria-label="Toggle menu samping"
+              className="min-h-[40px] min-w-[40px] sm:min-h-[36px] sm:min-w-[36px] inline-flex items-center justify-center text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-md transition-colors shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm min-w-0 truncate">
+              <button
+                type="button"
+                onClick={() => setActiveTab('home')}
+                className="text-slate-400 hover:text-slate-700 font-medium whitespace-nowrap shrink-0"
+              >
+                Penyetan 234
+              </button>
+              <span className="text-slate-300 shrink-0">/</span>
+              <span className="font-semibold text-slate-900 whitespace-nowrap truncate">
+                {activeNavMeta.breadcrumb}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <input
+              type="date"
+              value={activeSheet.dateISO}
+              onChange={(e) => handleUpdateDate(e.target.value)}
+              aria-label="Tanggal aktif"
+              className="hidden sm:block min-h-[36px] px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg focus:border-teal-600 focus:bg-white outline-none"
+            />
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              aria-label="Cetak"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-h-[36px] sm:px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Cetak</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportPrimaryExcel}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] sm:min-h-[36px] px-2.5 sm:px-3.5 py-1.5 text-xs font-semibold text-white bg-[#1e293b] hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Export Excel</span>
+              <span className="sm:hidden">Excel</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Viewport */}
+        <main
+          className={`${
+            activeTab === 'pimpinan_gaji' && accessRole === 'pimpinan'
+              ? ''
+              : 'no-print '
+          }flex-1 min-w-0 p-3 sm:p-4 lg:p-6 max-w-[1440px] w-full mx-auto`}
+        >
+          {cloudOffline && (
+            <div className="no-print mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+              <div className="flex items-start sm:items-center gap-2.5">
+                <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+                <p className="text-xs leading-relaxed">
+                  <span className="font-semibold">Koneksi Cloud Tertunda:</span>{' '}
+                  Server database belum merespons. Anda tetap dapat melihat dan mencatat data di perangkat ini, lalu sambungkan ulang saat internet stabil.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRetryCloudSync}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sambungkan Ulang</span>
+              </button>
+            </div>
+          )}
+          {activeTab === 'home' && (
+            <HomeDashboard
+              activeSheet={activeSheet}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              matangSambalStore={matangSambalStore}
+              karyawanRusakStore={karyawanRusakStore}
+              monitoringStokStore={monitoringStokStore}
+              daftarHargaItems={daftarHargaItems}
+              hppSayuranRecipes={hppSayuranRecipes}
+              hppSambalData={hppSambalData}
+              hppLaukData={hppLaukData}
+              hppNaskotPackages={hppNaskotPackages}
+              onSelectSheet={(sheetId) => setActiveSheetId(sheetId)}
+              onOpenDate={handleOpenDailySheetByDate}
+              onNavigate={(tab, targetMonthKey) => {
+                if (
+                  tab === 'monthly' ||
+                  tab === 'stok_akhir' ||
+                  tab === 'matang_sambal' ||
+                  tab === 'monitoring_stok' ||
+                  tab === 'rusak_karyawan' ||
+                  tab === 'daftar_harga' ||
+                  tab === 'hpp_sayuran' ||
+                  tab === 'hpp_sambal' ||
+                  tab === 'hpp_lauk' ||
+                  tab === 'hpp_naskot'
+                ) {
+                  setMonthKey(targetMonthKey || activeSheet.dateISO.slice(0, 7));
+                }
+                setActiveTab(tab);
+              }}
+            />
+          )}
+
+          {activeTab === 'input' && (
+            <div className="flex flex-col lg:flex-row gap-5 items-start">
+              {/* Category Sub-Sidebar for Fast Entry */}
+              <div className="w-full lg:w-64 shrink-0 space-y-4">
+                <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                  <label
+                    htmlFor="sheet-date-input"
+                    className="block text-xs font-semibold text-slate-600 mb-1.5"
+                  >
+                    Hari, Tanggal Belanja
+                  </label>
+                  <input
+                    id="sheet-date-input"
+                    type="date"
+                    value={activeSheet.dateISO}
+                    onChange={(e) => handleUpdateDate(e.target.value)}
+                    className="w-full min-h-[38px] px-3 py-1.5 text-sm font-medium text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:border-teal-600 focus:bg-white outline-none"
+                  />
+                  <p className="mt-2 text-xs font-medium text-slate-700">
+                    {activeSheet.dateLabel || activeSheet.dateISO}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMonthKey(activeSheet.dateISO.slice(0, 7));
+                      setActiveTab('monthly');
+                    }}
+                    className="mt-2 text-xs font-semibold text-teal-700 hover:underline text-left"
+                  >
+                    Masuk ke Monitoring{' '}
+                    {formatMonthLabel(activeSheet.dateISO.slice(0, 7))} →
+                  </button>
+                </div>
+
+                <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl overflow-hidden">
+                  <div className="px-4 py-2.5 bg-[#1e293b] text-white">
+                    <h2 className="text-xs font-bold uppercase tracking-wider text-slate-100">
+                      Kategori Barang
+                    </h2>
+                  </div>
+                  <div className="divide-y divide-slate-200/70">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory('all');
+                        setSearchQuery('');
+                      }}
+                      className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-2 text-xs transition-colors ${
+                        selectedCategory === 'all' && !searchQuery
+                          ? 'bg-teal-600/10 text-teal-900 font-bold'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>Semua Kategori</span>
+                      <span className="font-mono tabular-nums text-slate-500">
+                        {totals.totalItemsToBuy} beli
+                      </span>
+                    </button>
+
+                    {CATEGORIES.map((cat) => {
+                      const counts = totals.categoryCounts[cat.id];
+                      const sub = totals.categoryTotals[cat.id];
+                      const isActive =
+                        selectedCategory === cat.id && !searchQuery;
+                      return (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedCategory(cat.id);
+                            setSearchQuery('');
+                          }}
+                          className={`w-full px-4 py-2.5 text-left transition-colors ${
+                            isActive
+                              ? 'bg-teal-50/80 text-teal-900'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`text-xs truncate ${
+                                isActive ? 'font-semibold' : 'font-medium'
+                              }`}
+                            >
+                              {cat.rekapTitle}
+                            </span>
+                            <span className="font-mono text-[11px] tabular-nums text-slate-500 shrink-0">
+                              {counts.toBuy}/{counts.total}
+                            </span>
+                          </div>
+                          {sub > 0 && (
+                            <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
+                              {formatRupiah(sub)}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-3 space-y-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyWhatsApp}
+                    className="w-full inline-flex items-center justify-center gap-2 min-h-[38px] px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    {copiedWA ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-teal-700" />
+                        Ringkasan Tersalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        Salin Ringkasan WA
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => exportSheetToExcel(activeSheet)}
+                    className="w-full inline-flex items-center justify-center gap-2 min-h-[38px] px-3 py-2 text-xs font-semibold text-slate-700 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Ekspor Excel Harian
+                  </button>
+
+                  {confirmReset ? (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={handleResetSheetValues}
+                        className="flex-1 min-h-[36px] px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        Yakin Reset?
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmReset(false)}
+                        className="min-h-[36px] px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900"
+                      >
+                        Batal
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(true)}
+                      className="w-full inline-flex items-center justify-center gap-2 min-h-[38px] px-3 py-2 text-xs font-medium text-slate-600 hover:text-red-700 hover:bg-red-50/60 border border-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      Reset Isian Hari Ini
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Daily Shopping Tables */}
+              <div className="flex-1 min-w-0 w-full space-y-5">
+                <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                  <div className="bg-white border border-slate-300/80 border-t-2 border-t-teal-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                    <div className="text-xs font-semibold text-slate-600">
+                      Total Belanja
+                    </div>
+                    <div className="mt-1 font-mono text-xl font-bold text-teal-800 tabular-nums">
+                      {formatRupiah(totals.totalBelanja)}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                      Barang {formatRupiah(totals.itemsTotal)} · Lain{' '}
+                      {formatRupiah(totals.extraTotal)}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-300/80 border-t-2 border-t-indigo-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-slate-600">
+                        Modal Belanja
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setEditingModal((v) => !v)}
+                        className="text-xs font-semibold text-indigo-700 hover:underline"
+                      >
+                        {editingModal ? 'Selesai' : 'Ubah'}
+                      </button>
+                    </div>
+                    {editingModal ? (
+                      <div className="mt-1 relative flex items-center">
+                        <span className="pointer-events-none absolute left-2.5 text-xs font-mono text-slate-400">
+                          Rp
+                        </span>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          autoFocus
+                          value={
+                            activeSheet.modalBelanja === 0
+                              ? ''
+                              : String(activeSheet.modalBelanja)
+                          }
+                          onBlur={() => setEditingModal(false)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') setEditingModal(false);
+                          }}
+                          onChange={(e) =>
+                            handleUpdateModal(parseRupiahInput(e.target.value))
+                          }
+                          placeholder="0"
+                          className="w-full min-h-[36px] pl-8 pr-2.5 py-1 font-mono text-base font-bold tabular-nums bg-indigo-50/50 border border-indigo-500 rounded-lg outline-none"
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        onClick={() => setEditingModal(true)}
+                        className="mt-1 font-mono text-xl font-bold text-indigo-900 tabular-nums cursor-pointer"
+                      >
+                        {formatRupiah(activeSheet.modalBelanja)}
+                      </div>
+                    )}
+                    <div className="mt-1 text-xs text-slate-500">
+                      Klik nominal untuk mengubah modal
+                    </div>
+                  </div>
+
+                  <div
+                    className={`bg-white border border-slate-300/80 border-t-2 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4 ${
+                      isDeficit
+                        ? 'border-t-rose-600'
+                        : isSurplus
+                        ? 'border-t-emerald-600'
+                        : 'border-t-slate-400'
+                    }`}
+                  >
+                    <div className="text-xs font-semibold text-slate-600">
+                      Sisa Modal
+                    </div>
+                    <div
+                      className={`mt-1 font-mono text-xl font-bold tabular-nums ${
+                        isDeficit
+                          ? 'text-rose-700'
+                          : isSurplus
+                          ? 'text-emerald-700'
+                          : 'text-slate-900'
+                      }`}
+                    >
+                      {formatRupiah(totals.sisaModal)}
+                    </div>
+                    <div
+                      className={`mt-1 text-xs font-medium ${
+                        isDeficit
+                          ? 'text-rose-700'
+                          : isSurplus
+                          ? 'text-emerald-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {isDeficit
+                        ? 'Kurang / melebihi modal'
+                        : isSurplus
+                        ? 'Sisa kembali kas'
+                        : 'Seimbang / belum ada modal'}
+                    </div>
+                  </div>
+
+                  <div className="bg-white border border-slate-300/80 border-t-2 border-t-amber-500 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                    <div className="text-xs font-semibold text-slate-600">
+                      Item Dibeli
+                    </div>
+                    <div className="mt-1 font-mono text-xl font-bold text-amber-900 tabular-nums">
+                      {totals.totalItemsToBuy}
+                    </div>
+                    <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                      {totals.totalItemsPriced} item sudah diisi nominal
+                    </div>
+                  </div>
+                </section>
+
+                {/* Search & Filter Toolbar */}
+                <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                  <div className="relative flex-1">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Cari nama barang di semua kategori (mis. Cabe, Lele, Beras, Bumbu)..."
+                      className="w-full min-h-[38px] pl-9 pr-8 py-1.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:border-teal-600 focus:bg-white outline-none transition-colors"
+                    />
+                    {searchQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setSearchQuery('')}
+                        aria-label="Hapus pencarian"
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 p-1 bg-slate-200/80 rounded-lg overflow-x-auto">
+                    {(
+                      [
+                        { id: 'all', label: 'Semua' },
+                        { id: 'to_buy', label: 'Perlu Beli' },
+                        { id: 'has_nominal', label: 'Ada Nominal' },
+                        { id: 'low_stock', label: 'Sisa Kosong' },
+                      ] as Array<{ id: ItemFilter; label: string }>
+                    ).map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setItemFilter(f.id)}
+                        className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                          itemFilter === f.id
+                            ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Category Tables */}
+                <div className="space-y-6">
+                  {filteredCategories.map((category) => {
+                    const categoryItems = activeSheet.items
+                      .filter((item) => item.categoryId === category.id)
+                      .filter(filterItem);
+
+                    if (
+                      searchQuery.trim() !== '' &&
+                      categoryItems.length === 0
+                    ) {
+                      return null;
+                    }
+
+                    return (
+                      <ShoppingTable
+                        key={category.id}
+                        category={category}
+                        items={categoryItems}
+                        onUpdateItem={handleUpdateItem}
+                        onAddItem={handleAddItem}
+                        onRemoveItem={handleRemoveItem}
+                      />
+                    );
+                  })}
+
+                  {searchQuery.trim() !== '' &&
+                    filteredCategories.every(
+                      (c) =>
+                        activeSheet.items
+                          .filter((i) => i.categoryId === c.id)
+                          .filter(filterItem).length === 0
+                    ) && (
+                      <div className="bg-white border border-slate-200 rounded-xl py-12 px-6 text-center">
+                        <p className="text-sm text-slate-600">
+                          Barang "{searchQuery}" tidak ditemukan di daftar.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="mt-3 px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                        >
+                          Tampilkan Semua Barang
+                        </button>
+                      </div>
+                    )}
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMonthKey(activeSheet.dateISO.slice(0, 7));
+                      setActiveTab('monthly');
+                    }}
+                    className="px-4 py-2.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    Lihat Monitoring Bulanan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('rekap')}
+                    className="px-5 py-2.5 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    Buka Rekap Harian & Pengesahan
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {activeTab === 'rekap' && (
+            <RekapPanel
+              sheet={activeSheet}
+              onUpdateExtra={handleUpdateExtra}
+              onUpdateModal={handleUpdateModal}
+              onUpdateSignOff={handleUpdateSignOff}
+            />
+          )}
+
+          {activeTab === 'monthly' && (
+            <MonthlyMonitoring
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              onUpdateStockMeta={handleUpdateMonthlyStockMeta}
+              onUpdateDailyCell={handleUpdateDailyCellFromMonthly}
+              onOpenDailySheet={handleOpenDailySheetByDate}
+              onAddItem={handleAddMonthlyItem}
+              onRemoveItem={handleRemoveMonthlyItem}
+            />
+          )}
+
+          {activeTab === 'stok_akhir' && (
+            <StokAkhirBulanan
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              beliMode={stokAkhirBeliMode}
+              onChangeBeliMode={setStokAkhirBeliMode}
+              onUpdateStockMeta={handleUpdateMonthlyStockMeta}
+              onResetManualStokAwal={handleResetManualStokAwal}
+            />
+          )}
+
+          {activeTab === 'matang_sambal' && (
+            <StokAkhirMatangSambal
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              store={matangSambalStore}
+              monthData={activeMatangSambalData}
+              onUpdateMonthData={handleUpdateMatangSambalData}
+            />
+          )}
+
+          {activeTab === 'monitoring_stok' && (
+            <MonitoringStok
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              monthData={activeMonitoringStokData}
+              prevMonthData={prevMonitoringStokData}
+              onUpdateMonthData={handleUpdateMonitoringStokData}
+            />
+          )}
+
+          {activeTab === 'rusak_karyawan' && (
+            <BahanBakuRusakKaryawan
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              monthData={activeKaryawanRusakData}
+              onUpdateMonthData={handleUpdateKaryawanRusakData}
+            />
+          )}
+
+          {activeTab === 'daftar_harga' && (
+            <DaftarHargaBahanBaku
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              items={daftarHargaItems}
+              onUpdateItems={handleUpdateDaftarHarga}
+            />
+          )}
+
+          {activeTab === 'hpp_sayuran' && (
+            <HppSayuran
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              daftarHargaItems={daftarHargaItems}
+              hppLaukData={hppLaukData}
+              hppSambalData={hppSambalData}
+              recipes={hppSayuranRecipes}
+              onUpdateRecipes={handleUpdateHppSayuran}
+            />
+          )}
+
+          {activeTab === 'hpp_sambal' && (
+            <HppSambal
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              daftarHargaItems={daftarHargaItems}
+              data={hppSambalData}
+              onUpdateData={handleUpdateHppSambal}
+            />
+          )}
+
+          {activeTab === 'hpp_lauk' && (
+            <HppLauk
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              daftarHargaItems={daftarHargaItems}
+              hppSambalData={hppSambalData}
+              data={hppLaukData}
+              onUpdateData={handleUpdateHppLauk}
+            />
+          )}
+
+          {activeTab === 'hpp_naskot' && (
+            <HppNaskot
+              monthKey={monthKey}
+              onChangeMonth={setMonthKey}
+              sheets={sheets}
+              monthlyStockStore={monthlyStockStore}
+              daftarHargaItems={daftarHargaItems}
+              hppSambalData={hppSambalData}
+              hppLaukData={hppLaukData}
+              hppSayuranRecipes={hppSayuranRecipes}
+              packages={hppNaskotPackages}
+              onUpdatePackages={handleUpdateHppNaskot}
+            />
+          )}
+
+          {activeTab === 'print' && (
+            <div className="space-y-4">
+              <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Pratinjau Formulir Resmi Penyetan 234
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Tata letak dua kolom sesuai formulir kertas A4/F4.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  Cetak / Simpan PDF
+                </button>
+              </div>
+              <PrintSheet sheet={activeSheet} />
+            </div>
+          )}
+
+          {activeTab === 'history' && (
+            <HistoryView
+              sheets={sheets}
+              activeSheetId={activeSheet.id}
+              onSelectSheet={(id) => {
+                setActiveSheetId(id);
+                setActiveTab('input');
+              }}
+              onCreateNewSheet={handleCreateNewSheet}
+              onDuplicateSheet={handleDuplicateSheet}
+              onDeleteSheet={handleDeleteSheet}
+            />
+          )}
+
+          {activeTab === 'akses_akun' && accessRole === 'admin' && (
+            <AllowedAccountsManager currentUserEmail={user.email || ''} />
+          )}
+
+          {activeTab === 'pimpinan_gaji' && accessRole === 'pimpinan' && (
+            <PimpinanDashboard
+              monthKey={pimpinanMonthKey}
+              availableMonthKeys={availablePimpinanMonths}
+              onChangeMonth={setPimpinanMonthKey}
+              monthData={activePimpinanMonthData}
+              allMonthsStore={
+                Object.keys(pimpinanPayrollStore).length > 0
+                  ? pimpinanPayrollStore
+                  : createInitialPimpinanPayrollStore()
+              }
+              onUpdateMonthData={handleUpdatePimpinanMonthData}
+              onCreateMonth={handleCreatePimpinanMonth}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Dedicated Print Target so Printing Works from Daily/Operational Tabs */}
+      {!(activeTab === 'pimpinan_gaji' && accessRole === 'pimpinan') && (
+        <div className="hidden print:block print-only-container">
+          <PrintSheet sheet={activeSheet} />
+        </div>
+      )}
+    </div>
+  );
+}
