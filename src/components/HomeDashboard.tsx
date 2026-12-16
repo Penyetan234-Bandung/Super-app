@@ -142,117 +142,122 @@ const InteractiveDonutChart: React.FC<{
   let cumulativeFraction = 0;
 
   return (
-    <div className="flex flex-col sm:flex-row items-center gap-5">
-      <div
-        className="relative shrink-0"
-        style={{ width: size, height: size }}
-      >
-        <svg
-          width={size}
-          height={size}
-          viewBox={`0 0 ${size} ${size}`}
-          role="img"
-          aria-label={centerLabel}
-          className="-rotate-90"
+    <div className="@container w-full">
+      <div className="flex flex-col @[460px]:flex-row items-center gap-4 @[460px]:gap-5">
+        <div
+          className="relative shrink-0"
+          style={{ width: size, height: size }}
         >
-          {/* Base Ring */}
-          <circle
-            cx={cx}
-            cy={cy}
-            r={radius}
-            fill="none"
-            stroke="#e2e8f0"
-            strokeWidth={strokeWidth}
-          />
-          {total > 0 &&
-            nonZeroSegments.map((seg) => {
-              const fraction = seg.value / total;
-              const gapPx = nonZeroSegments.length > 1 ? 2.5 : 0;
-              const arcLength = Math.max(
-                0,
-                fraction * circumference - gapPx
-              );
-              const offset = -cumulativeFraction * circumference;
-              cumulativeFraction += fraction;
-              const isHighlighted = hoveredId === seg.id;
-              const isDimmed = hoveredId !== null && !isHighlighted;
+          <svg
+            width={size}
+            height={size}
+            viewBox={`0 0 ${size} ${size}`}
+            role="img"
+            aria-label={centerLabel}
+            className="-rotate-90"
+          >
+            {/* Base Ring */}
+            <circle
+              cx={cx}
+              cy={cy}
+              r={radius}
+              fill="none"
+              stroke="#e2e8f0"
+              strokeWidth={strokeWidth}
+            />
+            {total > 0 &&
+              nonZeroSegments.map((seg) => {
+                const fraction = seg.value / total;
+                const gapPx = nonZeroSegments.length > 1 ? 2.5 : 0;
+                const arcLength = Math.max(
+                  0,
+                  fraction * circumference - gapPx
+                );
+                const offset = -cumulativeFraction * circumference;
+                cumulativeFraction += fraction;
+                const isHighlighted = hoveredId === seg.id;
+                const isDimmed = hoveredId !== null && !isHighlighted;
 
-              return (
-                <circle
-                  key={seg.id}
-                  cx={cx}
-                  cy={cy}
-                  r={radius}
-                  fill="none"
-                  stroke={seg.color}
-                  strokeWidth={isHighlighted ? strokeWidth + 4 : strokeWidth}
-                  strokeDasharray={`${arcLength} ${circumference}`}
-                  strokeDashoffset={offset}
-                  strokeLinecap="butt"
-                  className="cursor-pointer transition-all duration-150"
-                  style={{ opacity: isDimmed ? 0.35 : 1 }}
-                  onMouseEnter={() => setHoveredId(seg.id)}
-                  onMouseLeave={() => setHoveredId(null)}
-                />
-              );
-            })}
-        </svg>
+                return (
+                  <circle
+                    key={seg.id}
+                    cx={cx}
+                    cy={cy}
+                    r={radius}
+                    fill="none"
+                    stroke={seg.color}
+                    strokeWidth={isHighlighted ? strokeWidth + 4 : strokeWidth}
+                    strokeDasharray={`${arcLength} ${circumference}`}
+                    strokeDashoffset={offset}
+                    strokeLinecap="butt"
+                    className="cursor-pointer transition-all duration-150"
+                    style={{ opacity: isDimmed ? 0.35 : 1 }}
+                    onMouseEnter={() => setHoveredId(seg.id)}
+                    onMouseLeave={() => setHoveredId(null)}
+                  />
+                );
+              })}
+          </svg>
 
-        {/* Center Readout */}
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-5 pointer-events-none">
-          <span className="text-[11px] font-medium text-slate-500 truncate max-w-full">
-            {activeSegment ? activeSegment.label : centerLabel}
-          </span>
-          <span className="mt-0.5 font-mono text-lg font-bold text-slate-900 tabular-nums leading-tight">
-            {centerCompact.main} {centerCompact.suffix}
-          </span>
-          {activePct !== null ? (
-            <span className="mt-0.5 font-mono text-[11px] font-semibold text-teal-700 tabular-nums">
-              {activePct}%
+          {/* Center Readout */}
+          <div className="absolute inset-0 flex flex-col items-center justify-center text-center px-5 pointer-events-none">
+            <span className="text-[11px] font-medium text-slate-500 truncate max-w-full">
+              {activeSegment ? activeSegment.label : centerLabel}
             </span>
-          ) : (
-            <span className="mt-0.5 text-[10px] text-slate-400 tabular-nums">
-              {nonZeroSegments.length} komponen
+            <span className="mt-0.5 font-mono text-lg font-bold text-slate-900 tabular-nums leading-tight">
+              {centerCompact.main} {centerCompact.suffix}
             </span>
-          )}
+            {activePct !== null ? (
+              <span className="mt-0.5 font-mono text-[11px] font-semibold text-teal-700 tabular-nums">
+                {activePct}%
+              </span>
+            ) : (
+              <span className="mt-0.5 text-[10px] text-slate-400 tabular-nums">
+                {nonZeroSegments.length} komponen
+              </span>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Interactive Tabular Legend */}
-      <div className="flex-1 w-full divide-y divide-slate-100">
-        {segments.map((seg) => {
-          const pct = total > 0 ? (seg.value / total) * 100 : 0;
-          const isHovered = hoveredId === seg.id;
-          return (
-            <div
-              key={seg.id}
-              onMouseEnter={() => seg.value > 0 && setHoveredId(seg.id)}
-              onMouseLeave={() => setHoveredId(null)}
-              className={`py-2 px-2 rounded-md flex items-center justify-between gap-2 text-xs transition-colors cursor-default ${
-                isHovered ? 'bg-slate-50' : ''
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  aria-hidden="true"
-                  className="w-2.5 h-2.5 rounded-xs shrink-0"
-                  style={{ backgroundColor: seg.color }}
-                />
-                <span className="font-medium text-slate-700 truncate">
-                  {seg.label}
-                </span>
+        {/* Interactive Tabular Legend */}
+        <div className="flex-1 min-w-0 w-full divide-y divide-slate-100">
+          {segments.map((seg) => {
+            const pct = total > 0 ? (seg.value / total) * 100 : 0;
+            const isHovered = hoveredId === seg.id;
+            return (
+              <div
+                key={seg.id}
+                onMouseEnter={() => seg.value > 0 && setHoveredId(seg.id)}
+                onMouseLeave={() => setHoveredId(null)}
+                className={`py-2 px-1.5 rounded-md flex items-center justify-between gap-2 text-xs transition-colors cursor-default ${
+                  isHovered ? 'bg-slate-50' : ''
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    aria-hidden="true"
+                    className="w-2.5 h-2.5 rounded-xs shrink-0"
+                    style={{ backgroundColor: seg.color }}
+                  />
+                  <span
+                    title={seg.label}
+                    className="font-medium text-slate-700 truncate"
+                  >
+                    {seg.label}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
+                  <span className="text-slate-900 font-semibold text-[11px] sm:text-xs">
+                    {formatRupiah(seg.value)}
+                  </span>
+                  <span className="w-10 text-right text-slate-500 text-[11px]">
+                    {pct.toFixed(1).replace('.', ',')}%
+                  </span>
+                </div>
               </div>
-              <div className="flex items-center gap-3 shrink-0 font-mono tabular-nums">
-                <span className="text-slate-900 font-semibold">
-                  {formatRupiah(seg.value)}
-                </span>
-                <span className="w-11 text-right text-slate-500 text-[11px]">
-                  {pct.toFixed(1).replace('.', ',')}%
-                </span>
-              </div>
-            </div>
-          );
-        })}
+            );
+          })}
+        </div>
       </div>
     </div>
   );
@@ -1206,12 +1211,12 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   <InteractiveDonutChart
                     segments={dailySnapshot.donutSegments}
                     centerLabel="Belanja Hari Ini"
-                    size={168}
-                    strokeWidth={24}
+                    size={156}
+                    strokeWidth={22}
                   />
                 </div>
 
-                <div className="lg:col-span-7 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4 sm:p-5 flex flex-col justify-between space-y-4">
+                <div className="lg:col-span-7 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4 sm:p-5 flex flex-col justify-between space-y-4 min-w-0">
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-3">
                       <h3 className="text-sm font-bold text-slate-900">
@@ -1761,8 +1766,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
       {/* Primary Charts Row: Daily Trend Bar Chart + Cost Group Donut */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
-        {/* Left 7 cols: Daily Trend Chart */}
-        <div className="lg:col-span-7 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between">
+        {/* Left: Daily Trend Chart */}
+        <div className="lg:col-span-6 2xl:col-span-7 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between min-w-0">
           <div>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -2047,8 +2052,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           )}
         </div>
 
-        {/* Right 5 cols: Cost Group Donut Chart */}
-        <div className="lg:col-span-5 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between">
+        {/* Right: Cost Group Donut Chart */}
+        <div className="lg:col-span-6 2xl:col-span-5 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between min-w-0">
           <div>
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -2072,6 +2077,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               <InteractiveDonutChart
                 segments={costGroupDonutSegments}
                 centerLabel="Total Belanja"
+                size={156}
+                strokeWidth={22}
               />
             </div>
           </div>
@@ -2081,7 +2088,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* Secondary Analytics Row: Category Ranking Bar Chart + Dual Donut (Stok Akhir & Non-Penjualan) */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Left 6 cols: Category Spending Horizontal Bar Chart */}
-        <div className="lg:col-span-6 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between">
+        <div className="lg:col-span-6 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between min-w-0">
           <div>
             <div className="flex items-center justify-between gap-2">
               <div>
@@ -2152,7 +2159,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
 
         {/* Right 6 cols: Stock & Non-Sales Dual Donut Summaries */}
-        <div className="lg:col-span-6 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between space-y-6">
+        <div className="lg:col-span-6 bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between space-y-6 min-w-0">
           {/* Donut A: Nilai Stok Akhir */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-4">
@@ -2175,7 +2182,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <InteractiveDonutChart
               segments={stockCompositionDonutSegments}
               centerLabel="Total Stok"
-              size={156}
+              size={152}
               strokeWidth={22}
             />
           </div>
@@ -2203,7 +2210,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <InteractiveDonutChart
               segments={nonPenjualanDonutSegments}
               centerLabel="Non-Penjualan"
-              size={156}
+              size={152}
               strokeWidth={22}
             />
           </div>
@@ -2213,7 +2220,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
       {/* Bottom Row: Top Ingredients + HPP & Monitoring Snapshot + Recent Shopping Days */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
         {/* Top 6 Bahan Belanja Terbesar */}
-        <div className="lg:col-span-5 bg-white border border-slate-300/80 border-t-2 border-t-amber-500 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5">
+        <div className="lg:col-span-6 xl:col-span-5 bg-white border border-slate-300/80 border-t-2 border-t-amber-500 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 min-w-0">
           <div className="flex items-center justify-between gap-2 mb-3">
             <h3 className="text-sm font-bold text-slate-900">
               Top 6 Pengeluaran Bahan
@@ -2270,7 +2277,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
 
         {/* HPP Menu & Monitoring Stok Snapshot */}
-        <div className="lg:col-span-3 bg-white border border-slate-300/80 border-t-2 border-t-indigo-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between space-y-4">
+        <div className="lg:col-span-6 xl:col-span-3 bg-white border border-slate-300/80 border-t-2 border-t-indigo-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between space-y-4 min-w-0">
           <div>
             <h3 className="text-sm font-bold text-slate-900">
               Ringkasan HPP &amp; Master
@@ -2281,38 +2288,38 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
 
             <div className="mt-4 divide-y divide-slate-200/80 text-xs">
               <div className="py-2.5 px-2 rounded-xs odd:bg-white even:bg-slate-50/75 flex items-center justify-between gap-2">
-                <span className="text-slate-600">Rata-rata HPP Sambal</span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                <span className="text-slate-600 truncate">Rata-rata HPP Sambal</span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                   {formatRupiah(dashboard.sambalRata2)}
                 </span>
               </div>
               <div className="py-2.5 px-2 rounded-xs odd:bg-white even:bg-slate-50/75 flex items-center justify-between gap-2">
-                <span className="text-slate-600">Food Cost Naskot</span>
-                <span className="font-mono font-bold text-teal-700 tabular-nums">
+                <span className="text-slate-600 truncate">Food Cost Naskot</span>
+                <span className="font-mono font-bold text-teal-700 tabular-nums whitespace-nowrap shrink-0">
                   {dashboard.avgNaskotFoodCostPct.toFixed(1).replace('.', ',')}%
                 </span>
               </div>
               <div className="py-2.5 px-2 rounded-xs odd:bg-white even:bg-slate-50/75 flex items-center justify-between gap-2">
-                <span className="text-slate-600">Resep HPP Sayuran</span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                <span className="text-slate-600 truncate">Resep HPP Sayuran</span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                   {hppSayuranRecipes.length} menu
                 </span>
               </div>
               <div className="py-2.5 px-2 rounded-xs odd:bg-white even:bg-slate-50/75 flex items-center justify-between gap-2">
-                <span className="text-slate-600">Resep HPP Lauk</span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                <span className="text-slate-600 truncate">Resep HPP Lauk</span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                   {dashboard.laukCount} menu
                 </span>
               </div>
               <div className="py-2.5 px-2 rounded-xs odd:bg-white even:bg-slate-50/75 flex items-center justify-between gap-2">
-                <span className="text-slate-600">Paket Naskot</span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                <span className="text-slate-600 truncate">Paket Naskot</span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                   {dashboard.naskotCount} paket
                 </span>
               </div>
               <div className="py-2.5 px-2 rounded-xs odd:bg-white even:bg-slate-50/75 flex items-center justify-between gap-2">
-                <span className="text-slate-600">Master Daftar Harga</span>
-                <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                <span className="text-slate-600 truncate">Master Daftar Harga</span>
+                <span className="font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap shrink-0">
                   {daftarHargaItems.length} item
                 </span>
               </div>
@@ -2338,7 +2345,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
 
         {/* 5 Hari Belanja Terbaru di Bulan Ini */}
-        <div className="lg:col-span-4 bg-white border border-slate-300/80 border-t-2 border-t-teal-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between">
+        <div className="lg:col-span-12 xl:col-span-4 bg-white border border-slate-300/80 border-t-2 border-t-teal-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-5 flex flex-col justify-between min-w-0">
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
               <h3 className="text-sm font-bold text-slate-900">

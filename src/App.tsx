@@ -1990,10 +1990,10 @@ export default function App() {
       <aside
         className={`no-print fixed lg:sticky top-0 left-0 z-50 h-screen bg-[#0f172a] border-r border-slate-800 text-slate-300 flex flex-col shrink-0 transition-transform duration-200 ${
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-        } ${sidebarOpen ? 'w-[212px]' : 'lg:hidden w-[212px]'}`}
+        } ${sidebarOpen ? 'w-[228px]' : 'lg:hidden w-[228px]'}`}
       >
         {/* Sidebar Brand Top */}
-        <div className="h-14 px-3.5 flex items-center justify-between border-b border-slate-800">
+        <div className="h-12 xl:h-14 px-3.5 flex items-center justify-between border-b border-slate-800 shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -2020,7 +2020,7 @@ export default function App() {
         {/* Compact Grouped Vertical Navigation */}
         <nav
           aria-label="Menu utama"
-          className="flex-1 px-2.5 py-2 overflow-y-auto space-y-2.5"
+          className="sidebar-scroll flex-1 min-h-0 px-2.5 py-2 overflow-y-auto space-y-1.5"
         >
           {NAV_GROUPS.map((group) => {
             const groupItems = NAV_ITEMS.filter(
@@ -2059,7 +2059,7 @@ export default function App() {
                         setActiveTab(id);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2.5 text-left text-xs transition-colors ${
+                      className={`w-full px-2.5 py-1 xl:py-1.5 rounded-lg flex items-center gap-2.5 text-left text-xs transition-colors ${
                         isActive
                           ? 'bg-teal-600 text-white font-semibold shadow-sm'
                           : 'text-slate-300 hover:bg-slate-800/90 hover:text-white'
@@ -2078,8 +2078,8 @@ export default function App() {
         </nav>
 
         {/* Signed-in Operator Footer */}
-        <div className="p-3 border-t border-slate-800 space-y-2">
-          <div className="px-2">
+        <div className="p-2.5 border-t border-slate-800 space-y-2 shrink-0 bg-[#0b1220]/70">
+          <div className="px-1">
             <div className="flex items-center justify-between gap-1.5">
               <span className="text-[11px] font-semibold text-white truncate">
                 {user.displayName ||
@@ -2105,26 +2105,31 @@ export default function App() {
                     : 'Operator'}
               </span>
             </div>
-            <div className="text-[10px] text-slate-400 truncate mt-0.5">
+            <div
+              title={user.email ?? undefined}
+              className="text-[10px] text-slate-400 truncate mt-0.5"
+            >
               {user.email}
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleDownloadJsonBackup}
-            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-teal-300 hover:bg-slate-800 hover:text-teal-200 transition-colors"
-          >
-            <Download className="w-3.5 h-3.5 shrink-0" />
-            <span>Backup JSON</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="w-full px-2.5 py-1.5 rounded-lg flex items-center gap-2 text-xs text-slate-300 hover:bg-slate-800 hover:text-white transition-colors"
-          >
-            <LogOut className="w-3.5 h-3.5 shrink-0" />
-            <span>Keluar</span>
-          </button>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={handleDownloadJsonBackup}
+              className="px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-teal-300 hover:text-teal-200 transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 shrink-0" />
+              <span>Backup</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="px-2 py-1.5 rounded-lg bg-slate-800/70 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span>Keluar</span>
+            </button>
+          </div>
         </div>
       </aside>
 
