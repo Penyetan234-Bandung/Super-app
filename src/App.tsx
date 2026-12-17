@@ -67,6 +67,7 @@ import {
   exportPimpinanPayrollToExcel,
 } from './components/PimpinanDashboard';
 import { PrintSheet } from './components/PrintSheet';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { RekapPanel } from './components/RekapPanel';
 import { ShoppingTable } from './components/ShoppingTable';
 import {
@@ -113,11 +114,13 @@ import { auth, isFirestoreOfflineError } from './lib/firebase';
 import {
   WorkspaceConfigId,
   checkAccountAccess,
+  loadKasirWorkspace,
   loadOrSeedPimpinanPayrollStore,
   loadOrSeedWorkspace,
   saveConfigToFirestore,
   saveMonthToFirestore,
   savePimpinanPayrollMonthToFirestore,
+  saveSharedBelanjaMonthToFirestore,
 } from './services/firestoreSync';
 import {
   AccessRole,
@@ -594,6 +597,7 @@ export default function App() {
   const isCloudHydratedRef = useRef(false);
   const existingMonthDocsRef = useRef<Set<string>>(new Set());
   const existingConfigDocsRef = useRef<Set<string>>(new Set());
+  const existingSharedDocsRef = useRef<Set<string>>(new Set());
   const dirtyMonthsRef = useRef<Set<string>>(new Set());
   const dirtyConfigsRef = useRef<Set<WorkspaceConfigId>>(new Set());
   const syncTimerRef = useRef<number | null>(null);
@@ -602,6 +606,7 @@ export default function App() {
   const pimpinanSyncTimerRef = useRef<number | null>(null);
   const pimpinanStoreRef = useRef<PimpinanPayrollStore>(pimpinanPayrollStore);
   pimpinanStoreRef.current = pimpinanPayrollStore;
+  const [kasirRefreshing, setKasirRefreshing] = useState(false);
 
   const stateRef = useRef({
     sheets,
@@ -642,6 +647,7 @@ export default function App() {
         setPimpinanPayrollStore({});
         existingMonthDocsRef.current = new Set();
         existingConfigDocsRef.current = new Set();
+        existingSharedDocsRef.current = new Set();
         dirtyMonthsRef.current = new Set();
         dirtyConfigsRef.current = new Set();
         existingPimpinanDocsRef.current = new Set();
@@ -667,6 +673,7 @@ export default function App() {
     dirtyMonthsRef.current.clear();
     dirtyConfigsRef.current.clear();
     dirtyPimpinanMonthsRef.current.clear();
+    existingSharedDocsRef.current = new Set();
     existingPimpinanDocsRef.current = new Set();
     setPimpinanPayrollStore({});
     clearOperationalLocalStorage();
@@ -739,6 +746,9 @@ export default function App() {
   }, [accessStatus, uid, isEmailVerified]);
 
   useEffect(() => {
+    if (accessRole === 'kasir' && activeTab !== 'input') {
+      setActiveTab('input');
+    }
     if (accessRole !== 'pimpinan' && activeTab === 'pimpinan_gaji') {
       setActiveTab('home');
     }
@@ -760,6 +770,45 @@ export default function App() {
     let cancelled = false;
     isCloudHydratedRef.current = false;
     setWorkspaceLoading(true);
+
+    if (accessRole === 'kasir') {
+      loadKasirWorkspace(user)
+        .then((kasirLoaded) => {
+          if (cancelled) return;
+          existingMonthDocsRef.current = new Set();
+          existingConfigDocsRef.current = new Set();
+          existingSharedDocsRef.current = kasirLoaded.existingSharedDocs;
+          existingPimpinanDocsRef.current = new Set();
+          setPimpinanPayrollStore({});
+          setSheets(kasirLoaded.sheets);
+          const savedId = localStorage.getItem(ACTIVE_ID_KEY);
+          const matchingSheet = kasirLoaded.sheets.find((s) => s.id === savedId);
+          const nextActive = matchingSheet ?? kasirLoaded.sheets[0];
+          if (nextActive) {
+            setActiveSheetId(nextActive.id);
+            setMonthKey(nextActive.dateISO.slice(0, 7));
+          }
+          setSelectedCategory('all');
+          setItemFilter('to_buy');
+          setActiveTab('input');
+          isCloudHydratedRef.current = true;
+          setCloudOffline(false);
+          setWorkspaceLoading(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setWorkspaceLoading(false);
+          if (isFirestoreOfflineError(err)) {
+            setCloudOffline(true);
+            return;
+          }
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const workspacePromise = loadOrSeedWorkspace(user, accessRole);
     const pimpinanPromise =
@@ -846,6 +895,33 @@ export default function App() {
     retryCloudSyncTick,
   ]);
 
+  const handleRefreshKasirSheets = useCallback(async () => {
+    if (!user || accessRole !== 'kasir') return;
+    setKasirRefreshing(true);
+    try {
+      const kasirLoaded = await loadKasirWorkspace(user);
+      existingSharedDocsRef.current = kasirLoaded.existingSharedDocs;
+      setSheets(kasirLoaded.sheets);
+      const keepActive =
+        kasirLoaded.sheets.find((s) => s.id === activeSheetId) ??
+        kasirLoaded.sheets.find((s) => s.dateISO === activeSheet.dateISO) ??
+        kasirLoaded.sheets[0];
+      if (keepActive) {
+        setActiveSheetId(keepActive.id);
+        setMonthKey(keepActive.dateISO.slice(0, 7));
+      }
+      setCloudOffline(false);
+    } catch (err) {
+      if (isFirestoreOfflineError(err)) {
+        setCloudOffline(true);
+      } else {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    } finally {
+      setKasirRefreshing(false);
+    }
+  }, [user, accessRole, activeSheetId, activeSheet.dateISO]);
+
   const scheduleCloudSync = useCallback(() => {
     if (!uid || !isCloudHydratedRef.current) return;
     if (syncTimerRef.current !== null) {
@@ -860,6 +936,21 @@ export default function App() {
 
       const snap = stateRef.current;
       try {
+        if (accessRole === 'kasir') {
+          if (!user) return;
+          for (const mk of monthsToSave) {
+            await saveSharedBelanjaMonthToFirestore(
+              user,
+              'kasir',
+              mk,
+              snap.sheets,
+              existingSharedDocsRef.current
+            );
+          }
+          setCloudOffline(false);
+          return;
+        }
+
         for (const mk of monthsToSave) {
           await saveMonthToFirestore(
             uid,
@@ -869,7 +960,8 @@ export default function App() {
             snap.matangSambalStore,
             snap.karyawanRusakStore,
             snap.monitoringStokStore,
-            existingMonthDocsRef.current
+            existingMonthDocsRef.current,
+            accessRole
           );
         }
         for (const cfgId of configsToSave) {
@@ -925,7 +1017,7 @@ export default function App() {
         setAsyncError(err instanceof Error ? err : new Error(String(err)));
       }
     }, 1500);
-  }, [uid]);
+  }, [uid, user, accessRole]);
 
   const schedulePimpinanSync = useCallback(() => {
     if (
@@ -1135,7 +1227,12 @@ export default function App() {
   }, [sheets, activeSheetId, accessStatus]);
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(
         MONTHLY_STOCK_KEY,
@@ -1144,10 +1241,15 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [monthlyStockStore, accessStatus]);
+  }, [monthlyStockStore, accessStatus, accessRole]);
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(
         KARYAWAN_RUSAK_KEY,
@@ -1156,7 +1258,7 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [karyawanRusakStore, accessStatus]);
+  }, [karyawanRusakStore, accessStatus, accessRole]);
 
   const activeKaryawanRusakData = useMemo(
     () =>
@@ -1181,7 +1283,12 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(
         MATANG_SAMBAL_KEY,
@@ -1190,10 +1297,15 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [matangSambalStore, accessStatus]);
+  }, [matangSambalStore, accessStatus, accessRole]);
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(
         DAFTAR_HARGA_KEY,
@@ -1202,43 +1314,63 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [daftarHargaItems, accessStatus]);
+  }, [daftarHargaItems, accessStatus, accessRole]);
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(HPP_SAYURAN_KEY, JSON.stringify(hppSayuranRecipes));
     } catch {
       // Ignore storage quota errors
     }
-  }, [hppSayuranRecipes, accessStatus]);
+  }, [hppSayuranRecipes, accessStatus, accessRole]);
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(HPP_SAMBAL_KEY, JSON.stringify(hppSambalData));
     } catch {
       // Ignore storage quota errors
     }
-  }, [hppSambalData, accessStatus]);
+  }, [hppSambalData, accessStatus, accessRole]);
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(HPP_LAUK_KEY, JSON.stringify(hppLaukData));
     } catch {
       // Ignore storage quota errors
     }
-  }, [hppLaukData, accessStatus]);
+  }, [hppLaukData, accessStatus, accessRole]);
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(HPP_NASKOT_KEY, JSON.stringify(hppNaskotPackages));
     } catch {
       // Ignore storage quota errors
     }
-  }, [hppNaskotPackages, accessStatus]);
+  }, [hppNaskotPackages, accessStatus, accessRole]);
 
   const activeMatangSambalData = useMemo(() => {
     if (matangSambalStore[monthKey]) {
@@ -1270,7 +1402,12 @@ export default function App() {
   };
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(
         MONITORING_STOK_KEY,
@@ -1279,7 +1416,7 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [monitoringStokStore, accessStatus]);
+  }, [monitoringStokStore, accessStatus, accessRole]);
 
   const prevMonitoringStokData = useMemo(() => {
     const prevKey = getPreviousMonthKey(monthKey);
@@ -1911,6 +2048,14 @@ export default function App() {
     if (itemFilter === 'to_buy') {
       return item.beli.trim() !== '' && item.beli.trim() !== '0';
     }
+    if (itemFilter === 'kasir_pending') {
+      const bought =
+        (item.beli.trim() !== '' && item.beli.trim() !== '0') || item.jml > 0;
+      return bought && !item.kasirChecked;
+    }
+    if (itemFilter === 'kasir_checked') {
+      return Boolean(item.kasirChecked);
+    }
     if (itemFilter === 'has_nominal') {
       return item.jml > 0;
     }
@@ -1920,6 +2065,22 @@ export default function App() {
     }
     return true;
   };
+
+  const kasirStats = useMemo(() => {
+    const boughtItems = activeSheet.items.filter(
+      (i) => (i.beli.trim() !== '' && i.beli.trim() !== '0') || i.jml > 0
+    );
+    const checkedItems = activeSheet.items.filter((i) => Boolean(i.kasirChecked));
+    const notedItems = activeSheet.items.filter((i) =>
+      Boolean(i.kasirTimbangan?.trim())
+    );
+    return {
+      boughtCount: boughtItems.length,
+      checkedCount: checkedItems.length,
+      pendingCount: boughtItems.filter((i) => !i.kasirChecked).length,
+      notedCount: notedItems.length,
+    };
+  }, [activeSheet]);
 
   const activeNavMeta =
     NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
@@ -1973,6 +2134,411 @@ export default function App() {
         onRetryAccessCheck={() => setAccessCheckTick((t) => t + 1)}
         onClearCachedAndSignOut={handleSignOut}
       />
+    );
+  }
+
+  const kasirActorLabel = user.displayName || user.email || 'Kasir';
+
+  if (accessRole === 'kasir') {
+    const sortedKasirSheets = [...sheets].sort((a, b) =>
+      b.dateISO.localeCompare(a.dateISO)
+    );
+    const kasirVisibleCategories = filteredCategories.filter((cat) => {
+      const matching = activeSheet.items
+        .filter((i) => i.categoryId === cat.id)
+        .filter(filterItem);
+      if (itemFilter === 'all' && searchQuery.trim() === '') return true;
+      return matching.length > 0;
+    });
+
+    return (
+      <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#e8eef5] text-slate-900 flex flex-col">
+        {/* Top Bar Khusus Kasir (Halaman Lain Terkunci) */}
+        <header className="no-print sticky top-0 z-30 h-14 bg-white/95 backdrop-blur border-b border-slate-300/80 shadow-[0_1px_2px_rgba(15,23,42,0.05)] px-3 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-lg bg-[#0f172a] text-white flex items-center justify-center shrink-0">
+              <ClipboardList className="w-4 h-4 text-sky-300" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold text-slate-900 truncate">
+                  Penyetan 234
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-sky-50 text-sky-800 border border-sky-200 text-[10px] font-bold uppercase tracking-wide shrink-0">
+                  Kasir
+                </span>
+              </div>
+              <p className="text-[11px] text-slate-500 truncate hidden sm:block">
+                Pemeriksaan Ulang Timbangan &amp; Jumlah Belanja Harian
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <select
+              aria-label="Pilih tanggal belanja"
+              value={activeSheet.id}
+              onChange={(e) => {
+                const target = sheets.find((s) => s.id === e.target.value);
+                if (target) {
+                  setActiveSheetId(target.id);
+                  setMonthKey(target.dateISO.slice(0, 7));
+                }
+              }}
+              className="hidden md:block min-h-[36px] max-w-[200px] px-2.5 py-1 text-xs font-semibold text-slate-800 bg-slate-50 border border-slate-300 rounded-lg focus:border-teal-600 focus:bg-white outline-none"
+            >
+              {sortedKasirSheets.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.dateLabel || s.dateISO}
+                </option>
+              ))}
+            </select>
+
+            <PWAInstallButton compact />
+
+            <button
+              type="button"
+              onClick={() => void handleRefreshKasirSheets()}
+              disabled={kasirRefreshing}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-300 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0 disabled:opacity-60"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${kasirRefreshing ? 'animate-spin' : ''}`}
+              />
+              <span className="hidden sm:inline">Muat Ulang</span>
+            </button>
+
+            <div className="hidden lg:flex flex-col items-end px-2 border-l border-slate-200">
+              <span className="text-xs font-semibold text-slate-800 max-w-[160px] truncate">
+                {kasirActorLabel}
+              </span>
+              <span className="text-[10px] text-slate-500 max-w-[160px] truncate">
+                {user.email}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>Keluar</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="no-print flex-1 min-w-0 p-3 sm:p-4 lg:p-6 max-w-[1440px] w-full mx-auto space-y-5">
+          {cloudOffline && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+              <div className="flex items-start sm:items-center gap-2.5">
+                <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+                <p className="text-xs leading-relaxed">
+                  <span className="font-semibold">Koneksi Cloud Tertunda:</span>{' '}
+                  Hasil pengecekan akan disinkronkan otomatis begitu koneksi internet kembali stabil.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRetryCloudSync}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sambungkan Ulang</span>
+              </button>
+            </div>
+          )}
+
+          <div className="flex flex-col lg:flex-row gap-5 items-start">
+            {/* Kasir Sub-Sidebar */}
+            <div className="w-full lg:w-64 shrink-0 space-y-4">
+              <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4 space-y-2.5">
+                <label
+                  htmlFor="kasir-sheet-select"
+                  className="block text-xs font-semibold text-slate-600"
+                >
+                  Tanggal Belanja
+                </label>
+                <select
+                  id="kasir-sheet-select"
+                  value={activeSheet.id}
+                  onChange={(e) => {
+                    const target = sheets.find((s) => s.id === e.target.value);
+                    if (target) {
+                      setActiveSheetId(target.id);
+                      setMonthKey(target.dateISO.slice(0, 7));
+                    }
+                  }}
+                  className="w-full min-h-[38px] px-2.5 py-1.5 text-xs font-semibold text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:border-teal-600 focus:bg-white outline-none"
+                >
+                  {sortedKasirSheets.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.dateLabel || s.dateISO}
+                    </option>
+                  ))}
+                </select>
+                <div className="text-[11px] text-slate-500 flex items-center justify-between gap-2 pt-0.5">
+                  <span>Disusun oleh: {activeSheet.signOff.disusunOleh || '-'}</span>
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl overflow-hidden">
+                <div className="px-4 py-2.5 bg-[#1e293b] text-white">
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-slate-100">
+                    Kategori Barang
+                  </h2>
+                </div>
+                <div className="divide-y divide-slate-200/70">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedCategory('all');
+                      setSearchQuery('');
+                    }}
+                    className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-2 text-xs transition-colors ${
+                      selectedCategory === 'all' && !searchQuery
+                        ? 'bg-teal-600/10 text-teal-900 font-bold'
+                        : 'text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>Semua Kategori</span>
+                    <span className="font-mono tabular-nums text-slate-500">
+                      {kasirStats.checkedCount}/{kasirStats.boughtCount} cek
+                    </span>
+                  </button>
+
+                  {CATEGORIES.map((cat) => {
+                    const catItems = activeSheet.items.filter(
+                      (i) => i.categoryId === cat.id
+                    );
+                    const boughtInCat = catItems.filter(
+                      (i) =>
+                        (i.beli.trim() !== '' && i.beli.trim() !== '0') ||
+                        i.jml > 0
+                    ).length;
+                    const checkedInCat = catItems.filter((i) =>
+                      Boolean(i.kasirChecked)
+                    ).length;
+                    const isActive = selectedCategory === cat.id && !searchQuery;
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory(cat.id);
+                          setSearchQuery('');
+                        }}
+                        className={`w-full px-4 py-2.5 text-left transition-colors ${
+                          isActive
+                            ? 'bg-teal-50/80 text-teal-900'
+                            : 'text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`text-xs truncate ${
+                              isActive ? 'font-semibold' : 'font-medium'
+                            }`}
+                          >
+                            {cat.rekapTitle}
+                          </span>
+                          <span className="font-mono text-[11px] tabular-nums text-slate-500 shrink-0">
+                            {checkedInCat}/{boughtInCat}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4 space-y-2.5">
+                <label
+                  htmlFor="kasir-signoff-input"
+                  className="block text-xs font-semibold text-slate-700"
+                >
+                  Diperiksa oleh Kasir
+                </label>
+                <input
+                  id="kasir-signoff-input"
+                  type="text"
+                  maxLength={100}
+                  value={activeSheet.signOff.diperiksaOleh}
+                  onChange={(e) =>
+                    handleUpdateSignOff({ diperiksaOleh: e.target.value })
+                  }
+                  placeholder="Ketik nama kasir pemeriksa..."
+                  className="w-full min-h-[38px] px-3 py-1.5 text-xs font-medium text-slate-900 bg-slate-50 border border-slate-300 rounded-lg focus:border-teal-600 focus:bg-white outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdateSignOff({ diperiksaOleh: kasirActorLabel })
+                  }
+                  className="w-full min-h-[34px] px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 transition-colors"
+                >
+                  Isi Nama Saya
+                </button>
+              </div>
+            </div>
+
+            {/* Kasir Verification Area */}
+            <div className="flex-1 min-w-0 w-full space-y-5">
+              <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+                <div className="bg-white border border-slate-300/80 border-t-2 border-t-sky-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                  <div className="text-xs font-semibold text-slate-600">
+                    Barang Dibeli
+                  </div>
+                  <div className="mt-1 font-mono text-xl font-bold text-slate-900 tabular-nums">
+                    {kasirStats.boughtCount} item
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                    {kasirStats.pendingCount} item belum dicentang sesuai
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-300/80 border-t-2 border-t-emerald-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                  <div className="text-xs font-semibold text-slate-600">
+                    Sudah Dicek Kasir
+                  </div>
+                  <div className="mt-1 font-mono text-xl font-bold text-emerald-700 tabular-nums">
+                    {kasirStats.checkedCount} item
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    Timbangan &amp; jumlah ditandai sesuai
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-300/80 border-t-2 border-t-indigo-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                  <div className="text-xs font-semibold text-slate-600">
+                    Catatan Timbangan
+                  </div>
+                  <div className="mt-1 font-mono text-xl font-bold text-indigo-900 tabular-nums">
+                    {kasirStats.notedCount} baris
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    Tersimpan &amp; tampil ke Admin/Operator
+                  </div>
+                </div>
+
+                <div className="bg-white border border-slate-300/80 border-t-2 border-t-teal-600 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-4">
+                  <div className="text-xs font-semibold text-slate-600">
+                    Total Belanja Barang
+                  </div>
+                  <div className="mt-1 font-mono text-xl font-bold text-teal-800 tabular-nums">
+                    {formatRupiah(totals.itemsTotal)}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                    Otomatis diperbarui jika qty/Rp diubah
+                  </div>
+                </div>
+              </section>
+
+              {/* Search & Kasir Filter Bar */}
+              <div className="bg-white border border-slate-300/80 shadow-[0_1px_3px_rgba(15,23,42,0.06)] rounded-xl p-3 flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+                <div className="relative flex-1">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Cari nama barang untuk dicek timbangannya..."
+                    className="w-full min-h-[38px] pl-9 pr-8 py-1.5 text-sm bg-slate-50 border border-slate-300 rounded-lg focus:border-teal-600 focus:bg-white outline-none transition-colors"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      aria-label="Hapus pencarian"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-1 p-1 bg-slate-200/80 rounded-lg overflow-x-auto">
+                  {(
+                    [
+                      { id: 'to_buy', label: 'Barang Dibeli' },
+                      { id: 'kasir_pending', label: 'Belum Dicek' },
+                      { id: 'kasir_checked', label: 'Sudah Sesuai' },
+                      { id: 'all', label: 'Semua' },
+                    ] as Array<{ id: ItemFilter; label: string }>
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setItemFilter(f.id)}
+                      className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                        itemFilter === f.id
+                          ? 'bg-white text-slate-900 shadow-xs font-semibold'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-6">
+                {kasirVisibleCategories.length === 0 ? (
+                  <div className="bg-white border border-slate-200 rounded-xl py-12 px-6 text-center space-y-3">
+                    <p className="text-sm text-slate-600">
+                      {searchQuery.trim() !== ''
+                        ? `Barang "${searchQuery}" tidak ditemukan pada filter saat ini.`
+                        : itemFilter === 'to_buy'
+                          ? 'Belum ada item belanja yang diisi pembeli pada tanggal ini.'
+                          : itemFilter === 'kasir_pending'
+                            ? 'Semua item belanja pada tanggal ini sudah dicek sesuai.'
+                            : 'Tidak ada item pada filter ini.'}
+                    </p>
+                    <div className="flex items-center justify-center gap-2">
+                      {searchQuery.trim() !== '' && (
+                        <button
+                          type="button"
+                          onClick={() => setSearchQuery('')}
+                          className="px-4 py-2 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+                        >
+                          Hapus Pencarian
+                        </button>
+                      )}
+                      {itemFilter !== 'all' && (
+                        <button
+                          type="button"
+                          onClick={() => setItemFilter('all')}
+                          className="px-4 py-2 text-xs font-semibold text-white bg-teal-700 hover:bg-teal-800 rounded-lg transition-colors"
+                        >
+                          Tampilkan Semua Barang
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  kasirVisibleCategories.map((category) => {
+                    const categoryItems = activeSheet.items
+                      .filter((item) => item.categoryId === category.id)
+                      .filter(filterItem);
+                    return (
+                      <ShoppingTable
+                        key={category.id}
+                        category={category}
+                        items={categoryItems}
+                        onUpdateItem={handleUpdateItem}
+                        onAddItem={handleAddItem}
+                        onRemoveItem={handleRemoveItem}
+                        kasirMode={true}
+                        kasirActorName={kasirActorLabel}
+                      />
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+        </main>
+      </div>
     );
   }
 
@@ -2194,6 +2760,8 @@ export default function App() {
               aria-label="Tanggal aktif"
               className="hidden sm:block min-h-[36px] px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg focus:border-teal-600 focus:bg-white outline-none"
             />
+
+            <PWAInstallButton compact />
 
             <button
               type="button"

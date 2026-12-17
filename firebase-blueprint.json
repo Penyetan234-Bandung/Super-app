@@ -24,7 +24,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["user", "admin", "pimpinan"],
+          "enum": ["user", "admin", "pimpinan", "kasir"],
           "description": "Access control role."
         },
         "createdAt": {
@@ -167,7 +167,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["user", "admin", "pimpinan"],
+          "enum": ["user", "admin", "pimpinan", "kasir"],
           "description": "Access control role granted to this account."
         },
         "active": {
@@ -256,6 +256,67 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "SharedBelanjaMonth": {
+      "title": "SharedBelanjaMonth",
+      "description": "Shared monthly daily shopping sheets synchronized between operational accounts and Kasir for weight/quantity re-verification without exposing other operational/financial pages.",
+      "type": "object",
+      "properties": {
+        "monthKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Month identifier in YYYY-MM format."
+        },
+        "sourceOwnerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the primary operator/admin workspace contributing shopping entries."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the approved account that last wrote this month."
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email of the user that last wrote this month."
+        },
+        "updatedByRole": {
+          "type": "string",
+          "enum": ["user", "admin", "pimpinan", "kasir"],
+          "description": "Role of the user that last wrote this month."
+        },
+        "sheets": {
+          "type": "array",
+          "description": "Compact daily shopping sheets belonging to this month (up to 35 entries)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "monthKey",
+        "updatedByUid",
+        "updatedByEmail",
+        "updatedByRole",
+        "sheets",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -282,6 +343,10 @@
     "/pimpinan_payroll/{monthId}": {
       "schema": { "$ref": "#/entities/PimpinanPayrollMonth" },
       "description": "Monthly payroll, payslip, and attendance records accessible exclusively to accounts with role 'pimpinan'."
+    },
+    "/shared_belanja/{monthId}": {
+      "schema": { "$ref": "#/entities/SharedBelanjaMonth" },
+      "description": "Shared daily shopping list per month for cashier verification and weight/quantity updates."
     }
   }
 }

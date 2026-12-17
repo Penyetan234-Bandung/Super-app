@@ -36,6 +36,7 @@ interface AllowedAccountsManagerProps {
 function formatRoleLabel(role: AccessRole): string {
   if (role === 'admin') return 'Admin';
   if (role === 'pimpinan') return 'Pimpinan';
+  if (role === 'kasir') return 'Kasir';
   return 'Operator';
 }
 
@@ -441,6 +442,7 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
               className="w-full min-h-[40px] px-2.5 py-2 rounded-lg border border-slate-300 bg-white text-xs sm:text-sm text-slate-900 focus:outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-600/15"
             >
               <option value="user">Operator</option>
+              <option value="kasir">Kasir</option>
               <option value="admin">Admin</option>
               <option value="pimpinan">Pimpinan</option>
             </select>
@@ -449,8 +451,9 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
           <p className="text-[11px] text-slate-500">
-            Jika password diisi, akun langsung didaftarkan dan email verifikasi
-            dikirim ke penerima tanpa mengeluarkan sesi Anda.
+            Peran <span className="font-semibold text-slate-700">Kasir</span>{' '}
+            hanya membuka Daftar Belanja Harian untuk cek timbangan &amp;
+            jumlah (halaman lain otomatis disembunyikan).
           </p>
           <button
             type="submit"
@@ -561,6 +564,7 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
                           className="min-h-[34px] px-2 py-1 rounded-lg border border-slate-200 bg-white text-xs font-medium text-slate-700 outline-none focus:border-teal-600"
                         >
                           <option value="user">Operator</option>
+                          <option value="kasir">Kasir</option>
                           <option value="admin">Admin</option>
                           <option value="pimpinan">Pimpinan</option>
                         </select>
@@ -640,7 +644,9 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
                                 ? 'bg-teal-50 text-teal-800 border border-teal-200'
                                 : acc.role === 'pimpinan'
                                   ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                  : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                  : acc.role === 'kasir'
+                                    ? 'bg-sky-50 text-sky-800 border border-sky-200'
+                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
                             }`}
                           >
                             {isRootAdmin
@@ -696,6 +702,7 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
                                 className="px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] font-medium text-slate-700 outline-none focus:border-teal-600 transition-colors"
                               >
                                 <option value="user">Operator</option>
+                                <option value="kasir">Kasir</option>
                                 <option value="admin">Admin</option>
                                 <option value="pimpinan">Pimpinan</option>
                               </select>

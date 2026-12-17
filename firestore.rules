@@ -43,8 +43,8 @@ service cloud.firestore {
       return data.active == true
         && data.email == request.auth.token.email.lower()
         && (
-          (data.keys().hasAll(['role']) && data.role in ['user', 'admin', 'pimpinan'] && data.role == targetRole) ||
-          ((!data.keys().hasAll(['role']) || !(data.role in ['user', 'admin', 'pimpinan'])) && targetRole == 'user')
+          (data.keys().hasAll(['role']) && data.role in ['user', 'admin', 'pimpinan', 'kasir'] && data.role == targetRole) ||
+          ((!data.keys().hasAll(['role']) || !(data.role in ['user', 'admin', 'pimpinan', 'kasir'])) && targetRole == 'user')
         );
     }
 
@@ -79,6 +79,10 @@ service cloud.firestore {
       return allowedAccountRoleMatches('pimpinan');
     }
 
+    function isKasir() {
+      return allowedAccountRoleMatches('kasir');
+    }
+
     function isApprovedUser() {
       return isAdmin() || hasAllowedAccountRecord();
     }
@@ -94,18 +98,22 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.displayName is string && data.displayName.size() <= 120
-        && data.role in ['user', 'admin', 'pimpinan']
+        && data.role in ['user', 'admin', 'pimpinan', 'kasir']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
 
-    function isValidMonthlyWorkspace(data, userId, monthId) {
+    function hasValidMonthlyKeys(data) {
       return data.keys().hasAll(['ownerId', 'monthKey', 'sheets', 'monthlyStock', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly([
           'ownerId', 'monthKey', 'sheets', 'monthlyStock',
           'matangSambal', 'karyawanRusak', 'monitoringStok',
           'createdAt', 'updatedAt'
-        ])
+        ]);
+    }
+
+    function isValidMonthlyWorkspace(data, userId, monthId) {
+      return hasValidMonthlyKeys(data)
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
         && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') && data.monthKey == monthId
         && data.sheets is list && data.sheets.size() <= 35
@@ -115,7 +123,7 @@ service cloud.firestore {
             && data.sheets[0].dateISO is string
             && data.sheets[0].dateISO.size() <= 20
             && data.sheets[0].items is list
-            && data.sheets[0].items.size() <= 400
+            && data.sheets[0].items.size() <= 500
           )
         )
         && data.monthlyStock is map
@@ -126,9 +134,13 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorkspaceConfig(data, userId, configId) {
+    function hasValidWorkspaceConfigKeys(data) {
       return data.keys().hasAll(['ownerId', 'configType', 'data', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['ownerId', 'configType', 'data', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'configType', 'data', 'createdAt', 'updatedAt']);
+    }
+
+    function isValidWorkspaceConfig(data, userId, configId) {
+      return hasValidWorkspaceConfigKeys(data)
         && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId == userId
         && data.configType is string && data.configType.size() >= 1 && data.configType.size() <= 40
         && data.configType in ['daftar_harga', 'hpp_sayuran', 'hpp_sambal', 'hpp_lauk', 'hpp_naskot', 'sync_meta']
@@ -155,11 +167,48 @@ service cloud.firestore {
         && emailToAccountId(data.email) == accountId
         && data.label is string
         && data.label.size() <= 120
-        && data.role in ['user', 'admin', 'pimpinan']
+        && data.role in ['user', 'admin', 'pimpinan', 'kasir']
         && data.active is bool
         && data.addedBy is string
         && data.addedBy.size() >= 1
         && data.addedBy.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSharedBelanjaMonth(data, monthId) {
+      return data.keys().hasAll([
+          'monthKey', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'sheets', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'monthKey', 'sourceOwnerUid', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'sheets', 'createdAt', 'updatedAt'
+        ])
+        && data.monthKey is string
+        && data.monthKey.size() == 7
+        && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.monthKey == monthId
+        && (!data.keys().hasAny(['sourceOwnerUid']) || data.sourceOwnerUid == null || (data.sourceOwnerUid is string && data.sourceOwnerUid.size() <= 128))
+        && data.updatedByUid is string
+        && data.updatedByUid.size() >= 1
+        && data.updatedByUid.size() <= 128
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByEmail is string
+        && data.updatedByEmail.size() >= 3
+        && data.updatedByEmail.size() <= 254
+        && data.updatedByRole in ['user', 'admin', 'pimpinan', 'kasir']
+        && data.sheets is list
+        && data.sheets.size() <= 35
+        && (
+          data.sheets.size() == 0 || (
+            data.sheets[0] is map
+            && data.sheets[0].dateISO is string
+            && data.sheets[0].dateISO.size() <= 20
+            && data.sheets[0].items is list
+            && data.sheets[0].items.size() <= 500
+          )
+        )
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -209,13 +258,15 @@ service cloud.firestore {
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(adminId)
+      allow create: if isSignedIn() && isValidId(adminId)
         && isValidAdminGrant(incoming())
-        && incoming().createdAt == request.time;
-      allow update: if isAdmin() && isValidId(adminId)
+        && incoming().createdAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(adminId)
         && isValidAdminGrant(incoming())
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email'])
+        && isAdmin();
       allow delete: if isAdmin() && isValidId(adminId);
     }
 
@@ -226,16 +277,18 @@ service cloud.firestore {
         isAdmin()
       );
       allow list: if isAdmin();
-      allow create: if isAdmin() && isValidId(accountId)
+      allow create: if isSignedIn() && isValidId(accountId)
         && isValidAllowedAccount(incoming(), accountId)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isAdmin() && isValidId(accountId)
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isSignedIn() && isValidId(accountId)
         && isValidAllowedAccount(incoming(), accountId)
         && incoming().email == existing().email
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'role', 'active', 'addedBy', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['label', 'role', 'active', 'addedBy', 'updatedAt'])
+        && isAdmin();
       allow delete: if isAdmin() && isValidId(accountId)
         && existing().email != 'barokah234.hrd@gmail.com';
     }
@@ -244,11 +297,12 @@ service cloud.firestore {
       // Strictly accessible only to verified accounts with role 'pimpinan'
       allow get: if isValidId(monthId) && isPimpinan();
       allow list: if isPimpinan();
-      allow create: if isPimpinan() && isValidId(monthId)
+      allow create: if isSignedIn() && isValidId(monthId)
         && isValidPimpinanPayrollMonth(incoming(), monthId)
         && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-      allow update: if isPimpinan() && isValidId(monthId)
+        && incoming().updatedAt == request.time
+        && isPimpinan();
+      allow update: if isSignedIn() && isValidId(monthId)
         && isValidPimpinanPayrollMonth(incoming(), monthId)
         && incoming().monthKey == existing().monthKey
         && incoming().createdAt == existing().createdAt
@@ -256,23 +310,85 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'updatedByUid', 'updatedByEmail',
           'employees', 'slipMeta', 'jurnalSettings', 'absensi', 'updatedAt'
-        ]);
+        ])
+        && isPimpinan();
       allow delete: if isPimpinan() && isValidId(monthId);
+    }
+
+    match /shared_belanja/{monthId} {
+      // Shared daily shopping lists accessible to approved operational staff and Kasir
+      allow get: if isValidId(monthId) && isApprovedUser();
+      allow list: if isApprovedUser();
+      allow create: if isSignedIn() && isValidId(monthId)
+        && isValidSharedBelanjaMonth(incoming(), monthId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedUser();
+      allow update: if isSignedIn() && isValidId(monthId)
+        && isValidSharedBelanjaMonth(incoming(), monthId)
+        && (!existing().keys().hasAll(['monthKey']) || !(existing().monthKey is string) || existing().monthKey == monthId)
+        && (
+          (existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt) ||
+          (!(existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp) && incoming().createdAt == request.time)
+        )
+        && incoming().updatedAt == request.time
+        && (
+          (
+            existing().keys().hasAll([
+              'monthKey', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+              'sheets', 'createdAt', 'updatedAt'
+            ])
+            && existing().keys().hasOnly([
+              'monthKey', 'sourceOwnerUid', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+              'sheets', 'createdAt', 'updatedAt'
+            ])
+            && existing().monthKey == monthId
+            && existing().createdAt is timestamp
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'sourceOwnerUid', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+              'sheets', 'updatedAt'
+            ])
+          ) || (
+            (
+              !existing().keys().hasAll([
+                'monthKey', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+                'sheets', 'createdAt', 'updatedAt'
+              ])
+              || !existing().keys().hasOnly([
+                'monthKey', 'sourceOwnerUid', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+                'sheets', 'createdAt', 'updatedAt'
+              ])
+              || !existing().keys().hasAll(['monthKey']) || existing().monthKey != monthId
+              || !(existing().createdAt is timestamp)
+            )
+            && incoming().diff(existing()).addedKeys().hasOnly([
+              'monthKey', 'sourceOwnerUid', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+              'sheets', 'createdAt', 'updatedAt'
+            ])
+            && incoming().diff(existing()).changedKeys().hasOnly([
+              'monthKey', 'sourceOwnerUid', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+              'sheets', 'createdAt', 'updatedAt'
+            ])
+          )
+        )
+        && isApprovedUser();
+      allow delete: if isAdmin() && isValidId(monthId);
     }
 
     match /users/{userId} {
       // PII isolated strictly to approved owner or verified admin
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
-      allow create: if isApprovedUser() && isValidId(userId)
+      allow create: if isSignedIn() && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
+        && isApprovedUser()
         && (
           (isOwner(userId) && (incoming().role == 'user' || allowedAccountRoleMatches(incoming().role))) ||
           isAdmin()
         );
-      allow update: if isApprovedUser() && isValidId(userId)
+      allow update: if isSignedIn() && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && (!existing().keys().hasAll(['uid']) || !(existing().uid is string) || existing().uid != userId || incoming().uid == existing().uid)
         && (!existing().keys().hasAll(['email']) || !(existing().email is string) || existing().email.size() < 3 || incoming().email.lower() == existing().email.lower() || (request.auth.uid == userId && hasVerifiedEmail() && incoming().email.lower() == request.auth.token.email.lower()))
@@ -281,6 +397,7 @@ service cloud.firestore {
           (!(existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp) && incoming().createdAt == request.time)
         )
         && incoming().updatedAt == request.time
+        && isApprovedUser()
         && (
           (
             existing().keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
@@ -310,59 +427,116 @@ service cloud.firestore {
 
       match /months/{monthId} {
         allow get: if isValidId(userId) && isValidId(monthId)
+          && !isKasir()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if (isOwner(userId) || isAdmin())
+        allow list: if !isKasir()
+          && (isOwner(userId) || isAdmin())
           && (resource.data.ownerId == request.auth.uid || isAdmin());
-        allow create: if isApprovedUser() && isValidId(userId) && isValidId(monthId)
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(monthId)
           && isValidMonthlyWorkspace(incoming(), userId, monthId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
+          && !isKasir()
           && (isOwner(userId) || isAdmin())
           && existsAfter(/databases/$(database)/documents/users/$(userId));
-        allow update: if isApprovedUser() && isValidId(userId) && isValidId(monthId)
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(monthId)
           && isValidMonthlyWorkspace(incoming(), userId, monthId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().monthKey == existing().monthKey
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && (isOwner(userId) || isAdmin())
-          && exists(/databases/$(database)/documents/users/$(userId))
+          && (!existing().keys().hasAll(['ownerId']) || !(existing().ownerId is string) || existing().ownerId == userId)
+          && (!existing().keys().hasAll(['monthKey']) || !(existing().monthKey is string) || existing().monthKey == monthId)
           && (
-            (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
-              'sheets', 'monthlyStock', 'matangSambal', 'karyawanRusak', 'monitoringStok', 'updatedAt'
-            ])) ||
-            (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
-              'sheets', 'monthlyStock', 'matangSambal', 'karyawanRusak', 'monitoringStok', 'updatedAt'
-            ]))
-          );
+            (existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt) ||
+            (!(existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp) && incoming().createdAt == request.time)
+          )
+          && incoming().updatedAt == request.time
+          && (
+            (
+              hasValidMonthlyKeys(existing())
+              && existing().ownerId == userId
+              && existing().monthKey == monthId
+              && existing().createdAt is timestamp
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'sheets', 'monthlyStock', 'matangSambal', 'karyawanRusak', 'monitoringStok', 'updatedAt'
+              ])
+            ) || (
+              (
+                !hasValidMonthlyKeys(existing())
+                || !existing().keys().hasAll(['ownerId']) || existing().ownerId != userId
+                || !existing().keys().hasAll(['monthKey']) || existing().monthKey != monthId
+                || !(existing().createdAt is timestamp)
+              )
+              && incoming().diff(existing()).addedKeys().hasOnly([
+                'ownerId', 'monthKey', 'sheets', 'monthlyStock',
+                'matangSambal', 'karyawanRusak', 'monitoringStok',
+                'createdAt', 'updatedAt'
+              ])
+              && incoming().diff(existing()).changedKeys().hasOnly([
+                'ownerId', 'monthKey', 'sheets', 'monthlyStock',
+                'matangSambal', 'karyawanRusak', 'monitoringStok',
+                'createdAt', 'updatedAt'
+              ])
+            )
+          )
+          && !isKasir()
+          && (isOwner(userId) || isAdmin())
+          && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isValidId(userId) && isValidId(monthId)
+          && !isKasir()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
       }
 
       match /configs/{configId} {
         allow get: if isValidId(userId) && isValidId(configId)
+          && !isKasir()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if (isOwner(userId) || isAdmin())
+        allow list: if !isKasir()
+          && (isOwner(userId) || isAdmin())
           && (resource.data.ownerId == request.auth.uid || isAdmin());
-        allow create: if isApprovedUser() && isValidId(userId) && isValidId(configId)
+        allow create: if isSignedIn() && isValidId(userId) && isValidId(configId)
           && isValidWorkspaceConfig(incoming(), userId, configId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
+          && !isKasir()
           && (isOwner(userId) || isAdmin())
           && existsAfter(/databases/$(database)/documents/users/$(userId));
-        allow update: if isApprovedUser() && isValidId(userId) && isValidId(configId)
+        allow update: if isSignedIn() && isValidId(userId) && isValidId(configId)
           && isValidWorkspaceConfig(incoming(), userId, configId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().configType == existing().configType
-          && incoming().createdAt == existing().createdAt
+          && (!existing().keys().hasAll(['ownerId']) || !(existing().ownerId is string) || existing().ownerId == userId)
+          && (!existing().keys().hasAll(['configType']) || !(existing().configType is string) || existing().configType == configId)
+          && (
+            (existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp && incoming().createdAt == existing().createdAt) ||
+            (!(existing().keys().hasAll(['createdAt']) && existing().createdAt is timestamp) && incoming().createdAt == request.time)
+          )
           && incoming().updatedAt == request.time
+          && (
+            (
+              hasValidWorkspaceConfigKeys(existing())
+              && existing().ownerId == userId
+              && existing().configType == configId
+              && existing().createdAt is timestamp
+              && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt'])
+            ) || (
+              (
+                !hasValidWorkspaceConfigKeys(existing())
+                || !existing().keys().hasAll(['ownerId']) || existing().ownerId != userId
+                || !existing().keys().hasAll(['configType']) || existing().configType != configId
+                || !(existing().createdAt is timestamp)
+              )
+              && incoming().diff(existing()).addedKeys().hasOnly([
+                'ownerId', 'configType', 'data', 'createdAt', 'updatedAt'
+              ])
+              && incoming().diff(existing()).changedKeys().hasOnly([
+                'ownerId', 'configType', 'data', 'createdAt', 'updatedAt'
+              ])
+            )
+          )
+          && !isKasir()
           && (isOwner(userId) || isAdmin())
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && incoming().diff(existing()).affectedKeys().hasOnly(['data', 'updatedAt']);
+          && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isValidId(userId) && isValidId(configId)
+          && !isKasir()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
       }

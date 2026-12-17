@@ -123,6 +123,7 @@ export interface AccountAccessResult {
 export function normalizeAccessRole(raw: unknown): AccessRole {
   if (raw === 'admin') return 'admin';
   if (raw === 'pimpinan') return 'pimpinan';
+  if (raw === 'kasir') return 'kasir';
   return 'user';
 }
 
@@ -552,7 +553,9 @@ export async function ensureUserProfile(
       ? 'admin'
       : roleOverride === 'pimpinan'
         ? 'pimpinan'
-        : 'user';
+        : roleOverride === 'kasir'
+          ? 'kasir'
+          : 'user';
 
   if (!snap.exists()) {
     const profilePayload = {
@@ -665,6 +668,175 @@ export async function ensureUserProfile(
   }
 }
 
+const MONTHLY_WORKSPACE_KEYS = [
+  'ownerId',
+  'monthKey',
+  'sheets',
+  'monthlyStock',
+  'matangSambal',
+  'karyawanRusak',
+  'monitoringStok',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const MONTHLY_WORKSPACE_REQUIRED_KEYS = [
+  'ownerId',
+  'monthKey',
+  'sheets',
+  'monthlyStock',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const WORKSPACE_CONFIG_KEYS = [
+  'ownerId',
+  'configType',
+  'data',
+  'createdAt',
+  'updatedAt',
+] as const;
+
+const legacyDocCreatedAt = new Map<string, unknown>();
+
+function isPermissionOrNotFoundError(err: unknown): boolean {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code).toLowerCase()
+      : '';
+  const msg = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase();
+  return (
+    code.includes('permission-denied') ||
+    code.includes('not-found') ||
+    msg.includes('missing or insufficient permissions') ||
+    msg.includes('permission_denied') ||
+    msg.includes('no document to update') ||
+    msg.includes('not_found')
+  );
+}
+
+function hasConformingMonthSchema(
+  data: Record<string, unknown>,
+  uid: string,
+  monthKey: string
+): boolean {
+  const keys = Object.keys(data);
+  const hasRequired = MONTHLY_WORKSPACE_REQUIRED_KEYS.every((k) =>
+    keys.includes(k)
+  );
+  const hasOnlyAllowed = keys.every((k) =>
+    (MONTHLY_WORKSPACE_KEYS as readonly string[]).includes(k)
+  );
+  return (
+    hasRequired &&
+    hasOnlyAllowed &&
+    data.ownerId === uid &&
+    data.monthKey === monthKey &&
+    isTimestampLike(data.createdAt) &&
+    isTimestampLike(data.updatedAt)
+  );
+}
+
+function hasConformingConfigSchema(
+  data: Record<string, unknown>,
+  uid: string,
+  configId: string
+): boolean {
+  const keys = Object.keys(data);
+  const hasExact =
+    WORKSPACE_CONFIG_KEYS.every((k) => keys.includes(k)) &&
+    keys.every((k) => (WORKSPACE_CONFIG_KEYS as readonly string[]).includes(k));
+  return (
+    hasExact &&
+    data.ownerId === uid &&
+    data.configType === configId &&
+    data.data !== null &&
+    typeof data.data === 'object' &&
+    !Array.isArray(data.data) &&
+    isTimestampLike(data.createdAt) &&
+    isTimestampLike(data.updatedAt)
+  );
+}
+
+const existingSharedBelanjaDocs = new Set<string>();
+
+function buildCompactMonthSheets(
+  monthKey: string,
+  sheets: DailyShoppingSheet[]
+): CompactDailySheet[] {
+  return [...sheets]
+    .filter((s) => s.dateISO.startsWith(monthKey))
+    .sort((a, b) => b.dateISO.localeCompare(a.dateISO))
+    .slice(0, 35)
+    .map((s) => {
+      const compact = compactDailySheet(s);
+      return {
+        ...compact,
+        dateISO: compact.dateISO.slice(0, 20),
+        items: compact.items.slice(0, 500),
+      };
+    });
+}
+
+function mergeSharedBelanjaIntoSheets(
+  baseSheets: DailyShoppingSheet[],
+  sharedCompactSheets: CompactDailySheet[]
+): DailyShoppingSheet[] {
+  if (sharedCompactSheets.length === 0) return baseSheets;
+  const byKey = new Map<string, DailyShoppingSheet>();
+  for (const s of baseSheets) {
+    byKey.set(s.dateISO || s.id, s);
+  }
+  for (const rawShared of sharedCompactSheets) {
+    const shared = expandCompactSheet(rawShared);
+    const key = shared.dateISO || shared.id;
+    const local = byKey.get(key) ?? baseSheets.find((x) => x.id === shared.id);
+    if (!local) {
+      byKey.set(key, shared);
+      continue;
+    }
+    const localTime = Date.parse(local.updatedAt || '') || 0;
+    const sharedTime = Date.parse(shared.updatedAt || '') || 0;
+    if (sharedTime > localTime) {
+      byKey.set(key, shared);
+      continue;
+    }
+    // Even if timestamps are equal, preserve any Kasir check/note metadata recorded on shared sheet
+    const sharedItemsById = new Map(shared.items.map((i) => [i.id, i]));
+    let changed = false;
+    const mergedItems = local.items.map((item) => {
+      const sItem = sharedItemsById.get(item.id);
+      if (!sItem) return item;
+      const localHasCheck =
+        Boolean(item.kasirChecked) ||
+        Boolean(item.kasirTimbangan?.trim()) ||
+        Boolean(item.kasirNote?.trim());
+      const sharedHasCheck =
+        Boolean(sItem.kasirChecked) ||
+        Boolean(sItem.kasirTimbangan?.trim()) ||
+        Boolean(sItem.kasirNote?.trim());
+      if (!localHasCheck && sharedHasCheck) {
+        changed = true;
+        return {
+          ...item,
+          kasirChecked: sItem.kasirChecked,
+          kasirTimbangan: sItem.kasirTimbangan,
+          kasirNote: sItem.kasirNote,
+          kasirCheckedBy: sItem.kasirCheckedBy,
+          kasirCheckedAt: sItem.kasirCheckedAt,
+        };
+      }
+      return item;
+    });
+    if (changed) {
+      byKey.set(key, { ...local, items: mergedItems });
+    }
+  }
+  return Array.from(byKey.values()).sort((a, b) =>
+    b.dateISO.localeCompare(a.dateISO)
+  );
+}
+
 function buildMonthPayloadFromState(
   uid: string,
   monthKey: string,
@@ -674,10 +846,7 @@ function buildMonthPayloadFromState(
   karyawanRusakStore: KaryawanAndRusakStore,
   monitoringStokStore: StockMonitoringStore
 ) {
-  const monthSheets = sheets
-    .filter((s) => s.dateISO.startsWith(monthKey))
-    .slice(0, 35)
-    .map(compactDailySheet);
+  const monthSheets = buildCompactMonthSheets(monthKey, sheets);
 
   return stripUndefinedDeep({
     ownerId: uid,
@@ -900,19 +1069,76 @@ export async function loadOrSeedWorkspace(
     }
   };
 
-  const [, monthDocsList, configDocsList] = await Promise.all([
-    ensureUserProfile(user, roleOverride),
-    fetchMonths(),
-    fetchConfigs(),
-  ]);
+  const fetchSharedBelanja = async () => {
+    try {
+      return await withSdkOrRest(
+        async () => {
+          const sq = query(collection(db, 'shared_belanja'), limit(36));
+          const snap = await getDocs(sq);
+          return snap.docs.map((d) => ({
+            id: d.id,
+            data: () => d.data() as Record<string, unknown>,
+          }));
+        },
+        (u) => restListCollection(u, '', 'shared_belanja', 36),
+        user,
+        true
+      );
+    } catch {
+      return [] as Array<{ id: string; data: () => Record<string, unknown> }>;
+    }
+  };
+
+  const [, monthDocsList, configDocsList, sharedBelanjaDocsList] =
+    await Promise.all([
+      ensureUserProfile(user, roleOverride),
+      fetchMonths(),
+      fetchConfigs(),
+      fetchSharedBelanja(),
+    ]);
+
+  const sharedCompactSheets: CompactDailySheet[] = [];
+  for (const sd of sharedBelanjaDocsList) {
+    const sData = sd.data();
+    const smk = (typeof sData.monthKey === 'string' ? sData.monthKey : sd.id) as string;
+    if (/^\d{4}-\d{2}$/.test(smk)) {
+      existingSharedBelanjaDocs.add(smk);
+    }
+    if (Array.isArray(sData.sheets)) {
+      for (const cs of sData.sheets as CompactDailySheet[]) {
+        sharedCompactSheets.push(cs);
+      }
+    }
+  }
 
   const syncMetaDoc = configDocsList.find((d) => d.id === 'sync_meta');
 
   if (!syncMetaDoc && monthDocsList.length === 0) {
     const { existingMonthDocs, existingConfigDocs } =
       await seedSpreadsheetToFirestore(user);
+    const seededSheets = mergeSharedBelanjaIntoSheets(
+      getImportedSheets(),
+      sharedCompactSheets
+    );
+    const latestSeedMonths = Array.from(
+      new Set(seededSheets.map((s) => s.dateISO.slice(0, 7)).filter((m) => /^\d{4}-\d{2}$/.test(m)))
+    )
+      .sort((a, b) => b.localeCompare(a))
+      .slice(0, 2);
+    for (const mk of latestSeedMonths) {
+      if (!existingSharedBelanjaDocs.has(mk)) {
+        await saveSharedBelanjaMonthToFirestore(
+          user,
+          roleOverride ?? 'user',
+          mk,
+          seededSheets,
+          existingSharedBelanjaDocs,
+          uid
+        ).catch(() => {});
+      }
+    }
     return {
-      sheets: getImportedSheets(),
+      sheets: seededSheets,
       monthlyStockStore: getImportedMonthlyStockStore(),
       matangSambalStore: getImportedMatangSambalStore(),
       karyawanRusakStore: getImportedKaryawanRusakStore(),
@@ -954,7 +1180,17 @@ export async function loadOrSeedWorkspace(
       );
       continue;
     }
-    existingMonthDocs.add(mk);
+    const monthDocPath = `users/${uid}/months/${d.id}`;
+    if (d.id === mk && hasConformingMonthSchema(data, uid, mk)) {
+      legacyDocCreatedAt.delete(monthDocPath);
+      existingMonthDocs.add(mk);
+    } else if (d.id === mk) {
+      if (isTimestampLike(data.createdAt)) {
+        legacyDocCreatedAt.set(monthDocPath, data.createdAt);
+      } else {
+        legacyDocCreatedAt.delete(monthDocPath);
+      }
+    }
 
     if (Array.isArray(data.sheets)) {
       for (const cs of data.sheets as CompactDailySheet[]) {
@@ -1001,6 +1237,34 @@ export async function loadOrSeedWorkspace(
   }
 
   allSheets.sort((a, b) => b.dateISO.localeCompare(a.dateISO));
+  const baseSheets = allSheets.length > 0 ? allSheets : getImportedSheets();
+  const mergedSheets = mergeSharedBelanjaIntoSheets(
+    baseSheets,
+    sharedCompactSheets
+  );
+
+  // Ensure the latest 2 active months are published to /shared_belanja so Kasir sees up-to-date lists immediately
+  const latestMonthsToPublish = Array.from(
+    new Set(
+      mergedSheets
+        .map((s) => s.dateISO.slice(0, 7))
+        .filter((m) => /^\d{4}-\d{2}$/.test(m))
+    )
+  )
+    .sort((a, b) => b.localeCompare(a))
+    .slice(0, 2);
+  for (const mk of latestMonthsToPublish) {
+    if (!existingSharedBelanjaDocs.has(mk)) {
+      await saveSharedBelanjaMonthToFirestore(
+        user,
+        roleOverride ?? 'user',
+        mk,
+        mergedSheets,
+        existingSharedBelanjaDocs,
+        uid
+      ).catch(() => {});
+    }
+  }
 
   let daftarHargaItems = createInitialDaftarHarga();
   let hppSayuranRecipes = createInitialHppSayuranRecipes();
@@ -1010,8 +1274,17 @@ export async function loadOrSeedWorkspace(
   const existingConfigDocs = new Set<string>();
 
   for (const d of configDocsList) {
-    existingConfigDocs.add(d.id);
-    const payload = d.data()?.data as Record<string, unknown> | undefined;
+    const cfgRaw = d.data();
+    const cfgPath = `users/${uid}/configs/${d.id}`;
+    if (hasConformingConfigSchema(cfgRaw, uid, d.id)) {
+      legacyDocCreatedAt.delete(cfgPath);
+      existingConfigDocs.add(d.id);
+    } else if (isTimestampLike(cfgRaw.createdAt)) {
+      legacyDocCreatedAt.set(cfgPath, cfgRaw.createdAt);
+    } else {
+      legacyDocCreatedAt.delete(cfgPath);
+    }
+    const payload = cfgRaw?.data as Record<string, unknown> | undefined;
     if (!payload) continue;
     if (d.id === 'daftar_harga' && Array.isArray(payload.items)) {
       daftarHargaItems = payload.items as PriceListItem[];
@@ -1031,7 +1304,7 @@ export async function loadOrSeedWorkspace(
   }
 
   return {
-    sheets: allSheets.length > 0 ? allSheets : getImportedSheets(),
+    sheets: mergedSheets,
     monthlyStockStore,
     matangSambalStore,
     karyawanRusakStore,
@@ -1046,6 +1319,241 @@ export async function loadOrSeedWorkspace(
   };
 }
 
+export async function loadKasirWorkspace(user: User): Promise<{
+  sheets: DailyShoppingSheet[];
+  existingSharedDocs: Set<string>;
+}> {
+  const path = 'shared_belanja';
+  const fetchShared = async () => {
+    try {
+      return await withSdkOrRest(
+        async () => {
+          const sq = query(collection(db, path), limit(36));
+          const snap = await getDocs(sq);
+          return snap.docs.map((d) => ({
+            id: d.id,
+            data: () => d.data() as Record<string, unknown>,
+          }));
+        },
+        (u) => restListCollection(u, '', path, 36),
+        user,
+        true
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, path);
+    }
+  };
+
+  const [, docsList] = await Promise.all([
+    ensureUserProfile(user, 'kasir'),
+    fetchShared(),
+  ]);
+
+  const existingSharedDocs = new Set<string>();
+  const allSheets: DailyShoppingSheet[] = [];
+
+  for (const d of docsList) {
+    const data = d.data();
+    const mk = (typeof data.monthKey === 'string' ? data.monthKey : d.id) as string;
+    if (/^\d{4}-\d{2}$/.test(mk)) {
+      existingSharedDocs.add(mk);
+      existingSharedBelanjaDocs.add(mk);
+    }
+    if (Array.isArray(data.sheets)) {
+      for (const cs of data.sheets as CompactDailySheet[]) {
+        allSheets.push(expandCompactSheet(cs));
+      }
+    }
+  }
+
+  allSheets.sort((a, b) => b.dateISO.localeCompare(a.dateISO));
+  return {
+    sheets: allSheets.length > 0 ? allSheets : getImportedSheets(),
+    existingSharedDocs,
+  };
+}
+
+export async function saveSharedBelanjaMonthToFirestore(
+  user: User,
+  role: AccessRole,
+  monthKey: string,
+  sheets: DailyShoppingSheet[],
+  existingSharedDocs: Set<string> = existingSharedBelanjaDocs,
+  sourceOwnerUid?: string
+): Promise<void> {
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+  const docPath = `shared_belanja/${monthKey}`;
+  const ref = doc(db, 'shared_belanja', monthKey);
+  const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 254);
+  const compactSheets = stripUndefinedDeep(
+    buildCompactMonthSheets(monthKey, sheets)
+  );
+
+  const updatePayload = stripUndefinedDeep({
+    ...(sourceOwnerUid ? { sourceOwnerUid } : {}),
+    updatedByUid: user.uid,
+    updatedByEmail: safeEmail,
+    updatedByRole: role,
+    sheets: compactSheets,
+  });
+
+  let triedUpdate = false;
+  if (existingSharedDocs.has(monthKey)) {
+    triedUpdate = true;
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(ref, {
+            ...updatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, docPath, updatePayload, ['updatedAt']),
+        user
+      );
+      return;
+    } catch (err) {
+      if (!isPermissionOrNotFoundError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, docPath);
+      }
+      existingSharedDocs.delete(monthKey);
+      existingSharedBelanjaDocs.delete(monthKey);
+    }
+  }
+
+  let existingSnap: RestDocSnapshot | null = null;
+  try {
+    existingSnap = await withSdkOrRest(
+      () => sdkGetDocSnapshot(ref),
+      (u) => restGetDoc(u, docPath),
+      user,
+      true
+    );
+  } catch {
+    existingSnap = null;
+  }
+
+  const docAlreadyExists = Boolean(existingSnap?.exists());
+  const existingData = docAlreadyExists ? existingSnap!.data() : {};
+
+  if (docAlreadyExists && !triedUpdate) {
+    const requiredKeys = [
+      'monthKey',
+      'updatedByUid',
+      'updatedByEmail',
+      'updatedByRole',
+      'sheets',
+      'createdAt',
+      'updatedAt',
+    ];
+    const hasConformingShared =
+      requiredKeys.every((k) => k in existingData) &&
+      existingData.monthKey === monthKey &&
+      isTimestampLike(existingData.createdAt);
+
+    if (hasConformingShared) {
+      try {
+        await withSdkOrRest(
+          () =>
+            updateDoc(ref, {
+              ...updatePayload,
+              updatedAt: serverTimestamp(),
+            }),
+          (u) => restUpdateDoc(u, docPath, updatePayload, ['updatedAt']),
+          user
+        );
+        existingSharedDocs.add(monthKey);
+        existingSharedBelanjaDocs.add(monthKey);
+        return;
+      } catch (err) {
+        if (!isPermissionOrNotFoundError(err)) {
+          handleFirestoreError(err, OperationType.UPDATE, docPath);
+        }
+      }
+    }
+  }
+
+  const preservedCreatedAt =
+    docAlreadyExists && isTimestampLike(existingData.createdAt)
+      ? existingData.createdAt
+      : null;
+  const sdkCreatedAt = preservedCreatedAt
+    ? toSdkTimestamp(preservedCreatedAt)
+    : null;
+  const keepCreatedAt = preservedCreatedAt !== null && sdkCreatedAt !== null;
+
+  const resolvedSourceOwnerUid =
+    sourceOwnerUid ??
+    (typeof existingData.sourceOwnerUid === 'string' &&
+    existingData.sourceOwnerUid.length > 0
+      ? existingData.sourceOwnerUid.slice(0, 128)
+      : undefined);
+
+  const createPayload = stripUndefinedDeep({
+    monthKey,
+    ...(resolvedSourceOwnerUid ? { sourceOwnerUid: resolvedSourceOwnerUid } : {}),
+    updatedByUid: user.uid,
+    updatedByEmail: safeEmail,
+    updatedByRole: role,
+    sheets: compactSheets,
+  });
+
+  const restData: Record<string, unknown> = {
+    ...(createPayload as Record<string, unknown>),
+    ...(keepCreatedAt ? { createdAt: preservedCreatedAt } : {}),
+  };
+  const restTsFields = keepCreatedAt
+    ? ['updatedAt']
+    : ['createdAt', 'updatedAt'];
+
+  try {
+    await withSdkOrRest(
+      () =>
+        setDoc(ref, {
+          ...createPayload,
+          createdAt: keepCreatedAt ? sdkCreatedAt : serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      (u) => restSetDoc(u, docPath, restData, restTsFields),
+      user
+    );
+    existingSharedDocs.add(monthKey);
+    existingSharedBelanjaDocs.add(monthKey);
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      docAlreadyExists || triedUpdate
+        ? OperationType.UPDATE
+        : OperationType.CREATE,
+      docPath
+    );
+  }
+}
+
+async function resolvePreservedCreatedAt(
+  docPath: string,
+  ref: ReturnType<typeof doc>
+): Promise<unknown | null> {
+  const cached = legacyDocCreatedAt.get(docPath);
+  if (isTimestampLike(cached)) {
+    return cached;
+  }
+  try {
+    const snap = await withSdkOrRest(
+      () => sdkGetDocSnapshot(ref),
+      (u) => restGetDoc(u, docPath)
+    );
+    if (snap.exists()) {
+      const existingCreatedAt = snap.data().createdAt;
+      if (isTimestampLike(existingCreatedAt)) {
+        return existingCreatedAt;
+      }
+    }
+  } catch {
+    // Fallback to serverTimestamp() if document does not exist or cannot be read
+  }
+  return null;
+}
+
 export async function saveMonthToFirestore(
   uid: string,
   monthKey: string,
@@ -1054,7 +1562,8 @@ export async function saveMonthToFirestore(
   matangSambalStore: MatangSambalStore,
   karyawanRusakStore: KaryawanAndRusakStore,
   monitoringStokStore: StockMonitoringStore,
-  existingMonthDocs: Set<string>
+  existingMonthDocs: Set<string>,
+  actorRole: AccessRole = 'user'
 ): Promise<void> {
   if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
   const monthPath = `users/${uid}/months/${monthKey}`;
@@ -1069,7 +1578,11 @@ export async function saveMonthToFirestore(
     monitoringStokStore
   );
 
+  let wasUpdateAttempt = false;
+  let savedMonth = false;
+
   if (existingMonthDocs.has(monthKey)) {
+    wasUpdateAttempt = true;
     const updatePayload = {
       sheets: payload.sheets,
       monthlyStock: payload.monthlyStock,
@@ -1086,29 +1599,60 @@ export async function saveMonthToFirestore(
           }),
         (u) => restUpdateDoc(u, monthPath, updatePayload, ['updatedAt'])
       );
-      return;
+      savedMonth = true;
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, monthPath);
+      if (!isPermissionOrNotFoundError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, monthPath);
+      }
+      existingMonthDocs.delete(monthKey);
     }
   }
 
-  try {
-    await withSdkOrRest(
-      () =>
-        setDoc(ref, {
-          ...payload,
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        }),
-      (u) =>
-        restSetDoc(u, monthPath, payload as Record<string, unknown>, [
-          'createdAt',
-          'updatedAt',
-        ])
+  if (!savedMonth) {
+    const preservedCreatedAt = await resolvePreservedCreatedAt(monthPath, ref);
+    const sdkCreatedAt = preservedCreatedAt
+      ? toSdkTimestamp(preservedCreatedAt)
+      : null;
+    const keepCreatedAt = preservedCreatedAt !== null && sdkCreatedAt !== null;
+    const restData: Record<string, unknown> = {
+      ...(payload as Record<string, unknown>),
+      ...(keepCreatedAt ? { createdAt: preservedCreatedAt } : {}),
+    };
+    const restTsFields = keepCreatedAt
+      ? ['updatedAt']
+      : ['createdAt', 'updatedAt'];
+
+    try {
+      await withSdkOrRest(
+        () =>
+          setDoc(ref, {
+            ...payload,
+            createdAt: keepCreatedAt ? sdkCreatedAt : serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restSetDoc(u, monthPath, restData, restTsFields)
+      );
+      legacyDocCreatedAt.delete(monthPath);
+      existingMonthDocs.add(monthKey);
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        wasUpdateAttempt ? OperationType.UPDATE : OperationType.CREATE,
+        monthPath
+      );
+    }
+  }
+
+  const activeUser = auth.currentUser;
+  if (activeUser && activeUser.uid === uid && actorRole !== 'kasir') {
+    await saveSharedBelanjaMonthToFirestore(
+      activeUser,
+      actorRole,
+      monthKey,
+      sheets,
+      existingSharedBelanjaDocs,
+      uid
     );
-    existingMonthDocs.add(monthKey);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, monthPath);
   }
 }
 
@@ -1122,7 +1666,10 @@ export async function saveConfigToFirestore(
   const ref = doc(db, 'users', uid, 'configs', configId);
   const cleanData = stripUndefinedDeep(data);
 
+  let wasUpdateAttempt = false;
+
   if (existingConfigDocs.has(configId)) {
+    wasUpdateAttempt = true;
     try {
       await withSdkOrRest(
         () =>
@@ -1134,7 +1681,10 @@ export async function saveConfigToFirestore(
       );
       return;
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, cfgPath);
+      if (!isPermissionOrNotFoundError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, cfgPath);
+      }
+      existingConfigDocs.delete(configId);
     }
   }
 
@@ -1143,19 +1693,37 @@ export async function saveConfigToFirestore(
     configType: configId,
     data: cleanData,
   };
+  const preservedCreatedAt = await resolvePreservedCreatedAt(cfgPath, ref);
+  const sdkCreatedAt = preservedCreatedAt
+    ? toSdkTimestamp(preservedCreatedAt)
+    : null;
+  const keepCreatedAt = preservedCreatedAt !== null && sdkCreatedAt !== null;
+  const restData: Record<string, unknown> = {
+    ...fullCfgPayload,
+    ...(keepCreatedAt ? { createdAt: preservedCreatedAt } : {}),
+  };
+  const restTsFields = keepCreatedAt
+    ? ['updatedAt']
+    : ['createdAt', 'updatedAt'];
+
   try {
     await withSdkOrRest(
       () =>
         setDoc(ref, {
           ...fullCfgPayload,
-          createdAt: serverTimestamp(),
+          createdAt: keepCreatedAt ? sdkCreatedAt : serverTimestamp(),
           updatedAt: serverTimestamp(),
         }),
-      (u) => restSetDoc(u, cfgPath, fullCfgPayload, ['createdAt', 'updatedAt'])
+      (u) => restSetDoc(u, cfgPath, restData, restTsFields)
     );
+    legacyDocCreatedAt.delete(cfgPath);
     existingConfigDocs.add(configId);
   } catch (err) {
-    handleFirestoreError(err, OperationType.CREATE, cfgPath);
+    handleFirestoreError(
+      err,
+      wasUpdateAttempt ? OperationType.UPDATE : OperationType.CREATE,
+      cfgPath
+    );
   }
 }
 

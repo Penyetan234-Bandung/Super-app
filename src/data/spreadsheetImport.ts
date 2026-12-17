@@ -22,6 +22,11 @@ export interface CompactShoppingItem {
   beli: string;
   jml: number;
   isCustom?: boolean;
+  kasirChecked?: boolean;
+  kasirTimbangan?: string;
+  kasirNote?: string;
+  kasirCheckedBy?: string;
+  kasirCheckedAt?: string;
 }
 
 export interface CompactDailySheet {
@@ -68,6 +73,19 @@ export function expandCompactSheet(compact: CompactDailySheet): DailyShoppingShe
         beli: item.beli ?? '',
         jml: typeof item.jml === 'number' ? item.jml : 0,
         isCustom: Boolean(item.isCustom),
+        ...(item.kasirChecked ? { kasirChecked: true } : {}),
+        ...(typeof item.kasirTimbangan === 'string' && item.kasirTimbangan
+          ? { kasirTimbangan: item.kasirTimbangan }
+          : {}),
+        ...(typeof item.kasirNote === 'string' && item.kasirNote
+          ? { kasirNote: item.kasirNote }
+          : {}),
+        ...(typeof item.kasirCheckedBy === 'string' && item.kasirCheckedBy
+          ? { kasirCheckedBy: item.kasirCheckedBy }
+          : {}),
+        ...(typeof item.kasirCheckedAt === 'string' && item.kasirCheckedAt
+          ? { kasirCheckedAt: item.kasirCheckedAt }
+          : {}),
       })
     ),
     extraExpenses: compact.extraExpenses ?? {
@@ -91,8 +109,15 @@ export function expandCompactSheet(compact: CompactDailySheet): DailyShoppingShe
 export function compactDailySheet(sheet: DailyShoppingSheet): CompactDailySheet {
   const activeItems: CompactShoppingItem[] = [];
   for (const item of sheet.items) {
+    const hasKasirCheck =
+      Boolean(item.kasirChecked) ||
+      Boolean(item.kasirTimbangan?.trim()) ||
+      Boolean(item.kasirNote?.trim());
     const hasValue =
-      item.beli.trim() !== '' || item.sisa.trim() !== '' || (item.jml || 0) > 0;
+      item.beli.trim() !== '' ||
+      item.sisa.trim() !== '' ||
+      (item.jml || 0) > 0 ||
+      hasKasirCheck;
     if (!hasValue && !item.isCustom) {
       continue;
     }
@@ -112,6 +137,21 @@ export function compactDailySheet(sheet: DailyShoppingSheet): CompactDailySheet 
     }
     if (item.isCustom) {
       entry.isCustom = true;
+    }
+    if (item.kasirChecked) {
+      entry.kasirChecked = true;
+    }
+    if (item.kasirTimbangan && item.kasirTimbangan.trim() !== '') {
+      entry.kasirTimbangan = item.kasirTimbangan.trim();
+    }
+    if (item.kasirNote && item.kasirNote.trim() !== '') {
+      entry.kasirNote = item.kasirNote.trim();
+    }
+    if (item.kasirCheckedBy && item.kasirCheckedBy.trim() !== '') {
+      entry.kasirCheckedBy = item.kasirCheckedBy.trim();
+    }
+    if (item.kasirCheckedAt && item.kasirCheckedAt.trim() !== '') {
+      entry.kasirCheckedAt = item.kasirCheckedAt.trim();
     }
     activeItems.push(entry);
   }

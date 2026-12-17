@@ -33,6 +33,11 @@ export interface ShoppingItem {
   beli: string;
   jml: number;
   isCustom?: boolean;
+  kasirChecked?: boolean;
+  kasirTimbangan?: string;
+  kasirNote?: string;
+  kasirCheckedBy?: string;
+  kasirCheckedAt?: string;
 }
 
 export interface ExtraExpenses {
@@ -312,7 +317,7 @@ export interface StockMonitoringMonthData {
 
 export type StockMonitoringStore = Record<string, StockMonitoringMonthData>;
 
-export type AccessRole = 'user' | 'admin' | 'pimpinan';
+export type AccessRole = 'user' | 'admin' | 'pimpinan' | 'kasir';
 
 export type AbsensiStatusCode =
   | ''
@@ -514,5 +519,11 @@ export type ActiveTab =
   | 'history'
   | 'akses_akun'
   | 'pimpinan_gaji';
-export type ItemFilter = 'all' | 'to_buy' | 'has_nominal' | 'low_stock';
+export type ItemFilter =
+  | 'all'
+  | 'to_buy'
+  | 'has_nominal'
+  | 'low_stock'
+  | 'kasir_pending'
+  | 'kasir_checked';
 

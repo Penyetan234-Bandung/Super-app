@@ -30,6 +30,7 @@ import {
   googleProvider,
   sendVerificationEmailSafe,
 } from '../lib/firebase';
+import { PWAInstallButton } from './PWAInstallButton';
 
 type AuthMode = 'login' | 'activate' | 'reset';
 
@@ -471,18 +472,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       {/* Right Authentication Panel */}
       <main className="flex flex-col justify-between min-h-screen bg-white lg:border-l lg:border-slate-200 px-5 py-8 sm:px-10 lg:px-14">
         {/* Mobile Brand Header */}
-        <div className="lg:hidden flex items-center gap-3 pb-6 border-b border-slate-200">
-          <div className="w-9 h-9 rounded-lg bg-[#1e293b] flex items-center justify-center shrink-0">
-            <ClipboardList className="w-4 h-4 text-teal-400" />
+        <div className="lg:hidden flex items-center justify-between gap-3 pb-6 border-b border-slate-200">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-lg bg-[#1e293b] flex items-center justify-center shrink-0">
+              <ClipboardList className="w-4 h-4 text-teal-400" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold tracking-tight text-slate-900 truncate">
+                PENYETAN 234 BANDUNG
+              </p>
+              <p className="text-xs text-slate-500 truncate">
+                Belanja Harian, Monitoring Stok & HPP
+              </p>
+            </div>
           </div>
-          <div>
-            <p className="text-sm font-bold tracking-tight text-slate-900">
-              PENYETAN 234 BANDUNG
-            </p>
-            <p className="text-xs text-slate-500">
-              Belanja Harian, Monitoring Stok & HPP
-            </p>
-          </div>
+          <PWAInstallButton compact />
+        </div>
+
+        {/* Desktop Top-Right Install Action */}
+        <div className="hidden lg:flex justify-end min-h-[36px]">
+          <PWAInstallButton />
         </div>
 
         {/* Centered Form Container */}
