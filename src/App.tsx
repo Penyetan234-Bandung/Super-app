@@ -2552,9 +2552,9 @@ export default function App() {
         />
       )}
 
-      {/* Left Dark Slate Compact Sidebar */}
+      {/* Left Dark Slate Sidebar */}
       <aside
-        className={`no-print fixed inset-y-0 left-0 z-50 w-[244px] bg-[#0f172a] border-r border-slate-800 text-slate-300 flex flex-col transition-transform duration-200 ${
+        className={`no-print fixed inset-y-0 left-0 z-50 w-[272px] lg:w-[256px] bg-[#0f172a] border-r border-slate-800 text-slate-300 flex flex-col transition-transform duration-200 ${
           mobileMenuOpen
             ? 'translate-x-0'
             : sidebarOpen
@@ -2563,14 +2563,14 @@ export default function App() {
         }`}
       >
         {/* Sidebar Brand Top */}
-        <div className="h-10 px-3.5 flex items-center justify-between border-b border-slate-800 shrink-0">
+        <div className="h-12 px-4 flex items-center justify-between border-b border-slate-800 shrink-0">
           <button
             type="button"
             onClick={() => {
               setActiveTab('home');
               setMobileMenuOpen(false);
             }}
-            className="text-xs font-bold tracking-tight text-white truncate"
+            className="text-sm font-bold tracking-tight text-white truncate"
           >
             PENYETAN 234
           </button>
@@ -2581,16 +2581,16 @@ export default function App() {
               setMobileMenuOpen(false);
             }}
             title="Sembunyikan menu"
-            className="p-1 text-slate-400 hover:text-white rounded transition-colors"
+            className="p-2 -mr-1 text-slate-400 hover:text-white rounded-md transition-colors"
           >
-            <ChevronsLeft className="w-4 h-4" />
+            <ChevronsLeft className="w-5 h-5" />
           </button>
         </div>
 
-        {/* Compact Grouped Vertical Navigation */}
+        {/* Scrollable Grouped Vertical Navigation */}
         <nav
           aria-label="Menu utama"
-          className="sidebar-scroll flex-1 min-h-0 px-2.5 py-1 overflow-y-auto space-y-1"
+          className="sidebar-scroll flex-1 min-h-0 px-3 py-2.5 overflow-y-auto space-y-3"
         >
           {NAV_GROUPS.map((group) => {
             const groupItems = NAV_ITEMS.filter(
@@ -2601,8 +2601,8 @@ export default function App() {
             );
             if (groupItems.length === 0) return null;
             return (
-              <div key={group.id} className="space-y-px">
-                <div className="px-2 pt-0.5 pb-0 text-[9.5px] leading-3 font-semibold uppercase tracking-wider text-slate-400">
+              <div key={group.id} className="space-y-1">
+                <div className="px-2.5 pt-0.5 pb-0.5 text-[11px] leading-4 font-semibold uppercase tracking-wider text-slate-400">
                   {group.title}
                 </div>
                 {groupItems.map(({ id, label, Icon }) => {
@@ -2629,13 +2629,13 @@ export default function App() {
                         setActiveTab(id);
                         setMobileMenuOpen(false);
                       }}
-                      className={`w-full px-2.5 py-[2.5px] rounded-md flex items-center gap-2.5 text-left text-[11.5px] leading-[15px] transition-colors ${
+                      className={`w-full min-h-[42px] lg:min-h-[36px] px-3 py-2 lg:py-1.5 rounded-lg flex items-center gap-3 text-left text-[14px] lg:text-[13.5px] leading-5 transition-colors ${
                         isActive
                           ? 'bg-teal-600 text-white font-semibold shadow-sm'
-                          : 'text-slate-300 hover:bg-slate-800/90 hover:text-white'
+                          : 'text-slate-200 hover:bg-slate-800/90 hover:text-white'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5 shrink-0" />
+                      <Icon className="w-[18px] h-[18px] lg:w-4 lg:h-4 shrink-0" />
                       <span className="truncate whitespace-nowrap">
                         {label}
                       </span>
@@ -2648,9 +2648,9 @@ export default function App() {
         </nav>
 
         {/* Signed-in Operator Footer */}
-        <div className="px-2.5 py-2 border-t border-slate-800 space-y-1.5 shrink-0 bg-[#0b1220]/80">
+        <div className="px-3 py-2.5 border-t border-slate-800 space-y-2 shrink-0 bg-[#0b1220]/80">
           <div className="px-0.5">
-            <div className="flex items-center justify-between gap-1.5">
+            <div className="flex items-center justify-between gap-2">
               <span
                 title={
                   user.displayName ||
@@ -2660,7 +2660,7 @@ export default function App() {
                       ? 'Admin'
                       : 'Operator')
                 }
-                className="text-[11px] leading-4 font-semibold text-white truncate"
+                className="text-xs leading-4 font-semibold text-white truncate"
               >
                 {user.displayName ||
                   (accessRole === 'pimpinan'
@@ -2670,7 +2670,7 @@ export default function App() {
                       : 'Operator')}
               </span>
               <span
-                className={`text-[9px] font-semibold uppercase px-1.5 py-0.5 rounded shrink-0 ${
+                className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded shrink-0 ${
                   accessRole === 'pimpinan'
                     ? 'bg-amber-500/20 text-amber-300'
                     : accessRole === 'admin'
@@ -2687,26 +2687,26 @@ export default function App() {
             </div>
             <div
               title={user.email ?? undefined}
-              className="text-[10px] leading-tight text-slate-400 truncate mt-0.5"
+              className="text-[11px] leading-tight text-slate-400 truncate mt-0.5"
             >
               {user.email}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-1.5">
+          <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={handleDownloadJsonBackup}
-              className="px-2 py-1 rounded-md bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-teal-300 hover:text-teal-200 transition-colors whitespace-nowrap"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-xs font-medium text-teal-300 hover:text-teal-200 transition-colors whitespace-nowrap"
             >
-              <Download className="w-3.5 h-3.5 shrink-0" />
+              <Download className="w-4 h-4 shrink-0" />
               <span>Backup</span>
             </button>
             <button
               type="button"
               onClick={() => void handleSignOut()}
-              className="px-2 py-1 rounded-md bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-[11px] font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
+              className="min-h-[36px] px-2.5 py-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-800 flex items-center justify-center gap-1.5 text-xs font-medium text-slate-300 hover:text-white transition-colors whitespace-nowrap"
             >
-              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <LogOut className="w-4 h-4 shrink-0" />
               <span>Keluar</span>
             </button>
           </div>
@@ -2716,7 +2716,7 @@ export default function App() {
       {/* Right Workspace Column */}
       <div
         className={`min-w-0 w-full min-h-screen flex flex-col print:pl-0 transition-[padding] duration-200 ${
-          sidebarOpen ? 'lg:pl-[244px]' : 'lg:pl-0'
+          sidebarOpen ? 'lg:pl-[256px]' : 'lg:pl-0'
         }`}
       >
         {/* Top Bar */}
