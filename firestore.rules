@@ -254,6 +254,108 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidPimpinanRfidLog(data, logId) {
+      return data.keys().hasAll([
+          'id', 'uid', 'nama', 'bagian', 'keterangan', 'jk',
+          'dateISO', 'monthKey', 'timeWIB', 'timestampMs',
+          'shift', 'tapType', 'status', 'lateMinutes', 'isVip',
+          'source', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'uid', 'nama', 'bagian', 'keterangan', 'jk',
+          'dateISO', 'monthKey', 'timeWIB', 'timestampMs',
+          'shift', 'tapType', 'status', 'lateMinutes', 'isVip',
+          'employeeId', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id == logId
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 64
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 120
+        && data.bagian is string && data.bagian.size() <= 80
+        && data.keterangan is string && data.keterangan.size() <= 120
+        && data.jk is string && data.jk.size() <= 20
+        && data.dateISO is string && data.dateISO.size() == 10 && data.dateISO.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.timeWIB is string && data.timeWIB.size() >= 5 && data.timeWIB.size() <= 16
+        && (data.timestampMs is int || data.timestampMs is float)
+        && data.shift in ['Pagi', 'Siang', 'Malam', 'Non']
+        && data.tapType in ['MASUK', 'PULANG']
+        && data.status in ['ONTIME', 'TERLAMBAT', 'VIP', 'PULANG']
+        && (data.lateMinutes is int || data.lateMinutes is float)
+        && data.isVip is bool
+        && (!data.keys().hasAny(['employeeId']) || data.employeeId == null || (data.employeeId is string && data.employeeId.size() <= 64))
+        && data.source is string && data.source.size() >= 1 && data.source.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPimpinanRfidCard(data, cardId) {
+      return data.keys().hasAll([
+          'uid', 'nama', 'bagian', 'keterangan', 'jk',
+          'isVip', 'active', 'shiftOverride', 'totalTaps',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'nama', 'bagian', 'keterangan', 'jk',
+          'isVip', 'active', 'shiftOverride', 'employeeId',
+          'lastTapDateISO', 'lastTapTimeWIB', 'lastTapStatus',
+          'totalTaps', 'createdAt', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 64 && data.uid == cardId
+        && data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 120
+        && data.bagian is string && data.bagian.size() <= 80
+        && data.keterangan is string && data.keterangan.size() <= 120
+        && data.jk is string && data.jk.size() <= 20
+        && data.isVip is bool
+        && data.active is bool
+        && data.shiftOverride in ['AUTO', 'Pagi', 'Siang', 'Malam']
+        && (!data.keys().hasAny(['employeeId']) || data.employeeId == null || (data.employeeId is string && data.employeeId.size() <= 64))
+        && (!data.keys().hasAny(['lastTapDateISO']) || data.lastTapDateISO == null || (data.lastTapDateISO is string && data.lastTapDateISO.size() <= 20))
+        && (!data.keys().hasAny(['lastTapTimeWIB']) || data.lastTapTimeWIB == null || (data.lastTapTimeWIB is string && data.lastTapTimeWIB.size() <= 16))
+        && (!data.keys().hasAny(['lastTapStatus']) || data.lastTapStatus == null || data.lastTapStatus in ['ONTIME', 'TERLAMBAT', 'VIP', 'PULANG'])
+        && (data.totalTaps is int || data.totalTaps is float)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPimpinanRfidConfig(data, configId) {
+      return data.keys().hasAll([
+          'id', 'shiftConfig', 'deviceKeys',
+          'updatedByUid', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'shiftConfig', 'deviceKeys', 'fonnteConfig',
+          'updatedByUid', 'updatedByEmail', 'createdAt', 'updatedAt'
+        ])
+        && data.id is string && data.id == 'settings' && data.id == configId
+        && data.shiftConfig is map
+        && data.deviceKeys is list
+        && data.deviceKeys.size() <= 20
+        && (
+          data.deviceKeys.size() == 0 || (
+            data.deviceKeys[0] is map
+            && data.deviceKeys[0].id is string
+            && data.deviceKeys[0].id.size() >= 1
+            && data.deviceKeys[0].id.size() <= 64
+            && data.deviceKeys[0].keyHash is string
+            && data.deviceKeys[0].keyHash.size() == 64
+          )
+        )
+        && (
+          !data.keys().hasAny(['fonnteConfig']) || data.fonnteConfig == null || (
+            data.fonnteConfig is map
+            && data.fonnteConfig.keys().hasAll(['enabled', 'target'])
+            && data.fonnteConfig.keys().hasOnly(['enabled', 'target', 'token'])
+            && data.fonnteConfig.enabled is bool
+            && data.fonnteConfig.target is string && data.fonnteConfig.target.size() <= 120
+            && (!data.fonnteConfig.keys().hasAny(['token']) || data.fonnteConfig.token == null || (data.fonnteConfig.token is string && data.fonnteConfig.token.size() <= 256))
+          )
+        )
+        && data.updatedByUid is string && data.updatedByUid.size() >= 1 && data.updatedByUid.size() <= 128 && data.updatedByUid == request.auth.uid
+        && data.updatedByEmail is string && data.updatedByEmail.size() >= 3 && data.updatedByEmail.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
@@ -313,6 +415,72 @@ service cloud.firestore {
         ])
         && isPimpinan();
       allow delete: if isPimpinan() && isValidId(monthId);
+    }
+
+    match /pimpinan_rfid_logs/{logId} {
+      // Strictly accessible only to verified accounts with role 'pimpinan'
+      allow get: if isValidId(logId) && isPimpinan();
+      allow list: if isPimpinan();
+      allow create: if isSignedIn() && isValidId(logId)
+        && isValidPimpinanRfidLog(incoming(), logId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isPimpinan();
+      allow update: if isSignedIn() && isValidId(logId)
+        && isValidPimpinanRfidLog(incoming(), logId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nama', 'bagian', 'keterangan', 'jk', 'shift', 'tapType',
+          'status', 'lateMinutes', 'isVip', 'employeeId', 'updatedAt'
+        ])
+        && isPimpinan();
+      allow delete: if isPimpinan() && isValidId(logId);
+    }
+
+    match /pimpinan_rfid_cards/{cardId} {
+      // Strictly accessible only to verified accounts with role 'pimpinan'
+      allow get: if isValidId(cardId) && isPimpinan();
+      allow list: if isPimpinan();
+      allow create: if isSignedIn() && isValidId(cardId)
+        && isValidPimpinanRfidCard(incoming(), cardId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isPimpinan();
+      allow update: if isSignedIn() && isValidId(cardId)
+        && isValidPimpinanRfidCard(incoming(), cardId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'nama', 'bagian', 'keterangan', 'jk', 'isVip', 'active',
+          'shiftOverride', 'employeeId', 'lastTapDateISO', 'lastTapTimeWIB',
+          'lastTapStatus', 'totalTaps', 'updatedAt'
+        ])
+        && isPimpinan();
+      allow delete: if isPimpinan() && isValidId(cardId);
+    }
+
+    match /pimpinan_rfid_config/{configId} {
+      // Strictly accessible only to verified accounts with role 'pimpinan'
+      allow get: if isValidId(configId) && isPimpinan();
+      allow list: if isPimpinan();
+      allow create: if isSignedIn() && isValidId(configId)
+        && isValidPimpinanRfidConfig(incoming(), configId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isPimpinan();
+      allow update: if isSignedIn() && isValidId(configId)
+        && isValidPimpinanRfidConfig(incoming(), configId)
+        && incoming().id == existing().id
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'shiftConfig', 'deviceKeys', 'fonnteConfig', 'updatedByUid', 'updatedByEmail', 'updatedAt'
+        ])
+        && isPimpinan();
+      allow delete: if isPimpinan() && isValidId(configId);
     }
 
     match /shared_belanja/{monthId} {

@@ -317,6 +317,84 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "PimpinanRfidLog": {
+      "title": "PimpinanRfidLog",
+      "description": "RFID attendance scan log captured from the ESP8266 device and accessible exclusively to role pimpinan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bagian": { "type": "string", "maxLength": 80 },
+        "keterangan": { "type": "string", "maxLength": 120 },
+        "jk": { "type": "string", "maxLength": 20 },
+        "dateISO": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "monthKey": { "type": "string", "pattern": "^\\d{4}-\\d{2}$" },
+        "timeWIB": { "type": "string", "maxLength": 16 },
+        "timestampMs": { "type": "number" },
+        "shift": { "type": "string", "enum": ["Pagi", "Siang", "Malam", "Non"] },
+        "tapType": { "type": "string", "enum": ["MASUK", "PULANG"] },
+        "status": { "type": "string", "enum": ["ONTIME", "TERLAMBAT", "VIP", "PULANG"] },
+        "lateMinutes": { "type": "number" },
+        "isVip": { "type": "boolean" },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "source": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "uid", "nama", "bagian", "keterangan", "jk",
+        "dateISO", "monthKey", "timeWIB", "timestampMs",
+        "shift", "tapType", "status", "lateMinutes", "isVip",
+        "source", "createdAt", "updatedAt"
+      ]
+    },
+    "PimpinanRfidCard": {
+      "title": "PimpinanRfidCard",
+      "description": "Registered RFID card metadata including VIP exemption and shift assignment, restricted to role pimpinan.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "nama": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bagian": { "type": "string", "maxLength": 80 },
+        "keterangan": { "type": "string", "maxLength": 120 },
+        "jk": { "type": "string", "maxLength": 20 },
+        "isVip": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "shiftOverride": { "type": "string", "enum": ["AUTO", "Pagi", "Siang", "Malam"] },
+        "employeeId": { "type": "string", "maxLength": 64 },
+        "lastTapDateISO": { "type": "string", "maxLength": 20 },
+        "lastTapTimeWIB": { "type": "string", "maxLength": 16 },
+        "lastTapStatus": { "type": "string", "enum": ["ONTIME", "TERLAMBAT", "VIP", "PULANG"] },
+        "totalTaps": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid", "nama", "bagian", "keterangan", "jk",
+        "isVip", "active", "shiftOverride", "totalTaps",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PimpinanRfidConfig": {
+      "title": "PimpinanRfidConfig",
+      "description": "ESP8266 RFID shift cutoffs and hashed device API keys restricted to role pimpinan.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "shiftConfig": { "type": "object" },
+        "deviceKeys": { "type": "array" },
+        "fonnteConfig": { "type": "object" },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByEmail": { "type": "string", "format": "email", "minLength": 3, "maxLength": 254 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "shiftConfig", "deviceKeys",
+        "updatedByUid", "updatedByEmail", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -347,6 +425,18 @@
     "/shared_belanja/{monthId}": {
       "schema": { "$ref": "#/entities/SharedBelanjaMonth" },
       "description": "Shared daily shopping list per month for cashier verification and weight/quantity updates."
+    },
+    "/pimpinan_rfid_logs/{logId}": {
+      "schema": { "$ref": "#/entities/PimpinanRfidLog" },
+      "description": "RFID attendance scan logs accessible exclusively to accounts with role 'pimpinan'."
+    },
+    "/pimpinan_rfid_cards/{cardId}": {
+      "schema": { "$ref": "#/entities/PimpinanRfidCard" },
+      "description": "Registered RFID employee cards and VIP rules accessible exclusively to accounts with role 'pimpinan'."
+    },
+    "/pimpinan_rfid_config/{configId}": {
+      "schema": { "$ref": "#/entities/PimpinanRfidConfig" },
+      "description": "Shift cutoff settings and hashed device keys for ESP8266 RFID terminal, restricted to role 'pimpinan'."
     }
   }
 }

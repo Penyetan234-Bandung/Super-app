@@ -22,6 +22,7 @@ import {
   RefreshCw,
   RotateCcw,
   Salad,
+  ScanLine,
   Search,
   ShieldCheck,
   Tags,
@@ -66,6 +67,7 @@ import {
   PimpinanDashboard,
   exportPimpinanPayrollToExcel,
 } from './components/PimpinanDashboard';
+import { PimpinanRfidAbsensi } from './components/PimpinanRfidAbsensi';
 import { PrintSheet } from './components/PrintSheet';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RekapPanel } from './components/RekapPanel';
@@ -411,6 +413,14 @@ const NAV_ITEMS: Array<{
     Icon: Crown,
     pimpinanOnly: true,
   },
+  {
+    id: 'pimpinan_absensi_rfid',
+    group: 'pimpinan',
+    label: 'Absensi RFID',
+    breadcrumb: 'Absensi Mesin RFID (Pimpinan)',
+    Icon: ScanLine,
+    pimpinanOnly: true,
+  },
   { id: 'home', group: 'harian', label: 'Beranda', breadcrumb: 'Home', Icon: Home },
   {
     id: 'input',
@@ -749,7 +759,10 @@ export default function App() {
     if (accessRole === 'kasir' && activeTab !== 'input') {
       setActiveTab('input');
     }
-    if (accessRole !== 'pimpinan' && activeTab === 'pimpinan_gaji') {
+    if (
+      accessRole !== 'pimpinan' &&
+      (activeTab === 'pimpinan_gaji' || activeTab === 'pimpinan_absensi_rfid')
+    ) {
       setActiveTab('home');
     }
     if (accessRole !== 'admin' && activeTab === 'akses_akun') {
@@ -3434,11 +3447,23 @@ export default function App() {
               onCreateMonth={handleCreatePimpinanMonth}
             />
           )}
+
+          {activeTab === 'pimpinan_absensi_rfid' && accessRole === 'pimpinan' && (
+            <PimpinanRfidAbsensi
+              user={user}
+              defaultMonthKey={pimpinanMonthKey}
+              payrollEmployees={activePimpinanMonthData.employees}
+            />
+          )}
         </main>
       </div>
 
       {/* Dedicated Print Target so Printing Works from Daily/Operational Tabs */}
-      {!(activeTab === 'pimpinan_gaji' && accessRole === 'pimpinan') && (
+      {!(
+        (activeTab === 'pimpinan_gaji' ||
+          activeTab === 'pimpinan_absensi_rfid') &&
+        accessRole === 'pimpinan'
+      ) && (
         <div className="hidden print:block print-only-container">
           <PrintSheet sheet={activeSheet} />
         </div>

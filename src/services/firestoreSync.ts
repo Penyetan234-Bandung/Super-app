@@ -73,7 +73,15 @@ import {
   NaskotPackage,
   PimpinanPayrollMonthData,
   PimpinanPayrollStore,
+  PimpinanRfidCard,
+  PimpinanRfidConfig,
+  PimpinanRfidDeviceKeyEntry,
+  PimpinanRfidLog,
+  PimpinanRfidShiftCutoff,
   PriceListItem,
+  RfidShiftName,
+  RfidTapStatus,
+  RfidTapType,
   StockMonitoringMonthData,
   StockMonitoringStore,
 } from '../types';
@@ -1878,4 +1886,819 @@ export async function savePimpinanPayrollMonthToFirestore(
     handleFirestoreError(err, OperationType.CREATE, docPath);
   }
 }
+
+export const DEFAULT_RFID_SHIFT_CUTOFF: PimpinanRfidShiftCutoff = {
+  pagiStartHour: 5,
+  pagiCutoff: '08:10',
+  siangStartHour: 11,
+  siangCutoff: '12:10',
+  malamStartHour: 13,
+  malamCutoff: '14:10',
+  malamEndHour: 22,
+  pulangMinGapMinutes: 90,
+};
+
+function normalizeRfidShiftName(raw: unknown): RfidShiftName {
+  if (raw === 'Pagi' || raw === 'Siang' || raw === 'Malam' || raw === 'Non') {
+    return raw;
+  }
+  return 'Non';
+}
+
+function normalizeRfidTapType(raw: unknown): RfidTapType {
+  return raw === 'PULANG' ? 'PULANG' : 'MASUK';
+}
+
+function normalizeRfidTapStatus(raw: unknown): RfidTapStatus {
+  if (
+    raw === 'ONTIME' ||
+    raw === 'TERLAMBAT' ||
+    raw === 'VIP' ||
+    raw === 'PULANG'
+  ) {
+    return raw;
+  }
+  return 'ONTIME';
+}
+
+export async function sha256HexClient(plainText: string): Promise<string> {
+  const data = new TextEncoder().encode(plainText);
+  const hashBuf = await crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+export async function loadPimpinanRfidLogsByMonth(
+  user: User,
+  monthKey: string
+): Promise<PimpinanRfidLog[]> {
+  const path = 'pimpinan_rfid_logs';
+  let docsList: Array<{ id: string; data: () => Record<string, unknown> }>;
+  try {
+    docsList = await withSdkOrRest(
+      async () => {
+        const q = query(
+          collection(db, path),
+          where('monthKey', '==', monthKey),
+          limit(500)
+        );
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => ({
+          id: d.id,
+          data: () => d.data() as Record<string, unknown>,
+        }));
+      },
+      (u) =>
+        restListCollection(u, '', path, 500, {
+          fieldPath: 'monthKey',
+          stringValue: monthKey,
+        }),
+      user,
+      true
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+
+  const logs: PimpinanRfidLog[] = docsList.map((d) => {
+    const data = d.data();
+    return {
+      id: typeof data.id === 'string' && data.id ? data.id : d.id,
+      uid: typeof data.uid === 'string' ? data.uid : '',
+      nama: typeof data.nama === 'string' ? data.nama : '-',
+      bagian: typeof data.bagian === 'string' ? data.bagian : '',
+      keterangan: typeof data.keterangan === 'string' ? data.keterangan : '',
+      jk: typeof data.jk === 'string' ? data.jk : '',
+      dateISO: typeof data.dateISO === 'string' ? data.dateISO : '',
+      monthKey: typeof data.monthKey === 'string' ? data.monthKey : monthKey,
+      timeWIB: typeof data.timeWIB === 'string' ? data.timeWIB : '00:00:00',
+      timestampMs:
+        typeof data.timestampMs === 'number' ? data.timestampMs : 0,
+      shift: normalizeRfidShiftName(data.shift),
+      tapType: normalizeRfidTapType(data.tapType),
+      status: normalizeRfidTapStatus(data.status),
+      lateMinutes:
+        typeof data.lateMinutes === 'number' ? data.lateMinutes : 0,
+      isVip: Boolean(data.isVip),
+      employeeId:
+        typeof data.employeeId === 'string' && data.employeeId
+          ? data.employeeId
+          : undefined,
+      source:
+        typeof data.source === 'string' && data.source
+          ? data.source
+          : 'esp8266_rfid',
+    };
+  });
+
+  logs.sort((a, b) => b.timestampMs - a.timestampMs);
+  return logs;
+}
+
+export async function loadPimpinanRfidCards(
+  user: User
+): Promise<PimpinanRfidCard[]> {
+  const path = 'pimpinan_rfid_cards';
+  let docsList: Array<{ id: string; data: () => Record<string, unknown> }>;
+  try {
+    docsList = await withSdkOrRest(
+      async () => {
+        const q = query(collection(db, path), limit(250));
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => ({
+          id: d.id,
+          data: () => d.data() as Record<string, unknown>,
+        }));
+      },
+      (u) => restListCollection(u, '', path, 250),
+      user,
+      true
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+
+  const cards: PimpinanRfidCard[] = docsList.map((d) => {
+    const data = d.data();
+    const rawShift = data.shiftOverride;
+    const shiftOverride: PimpinanRfidCard['shiftOverride'] =
+      rawShift === 'Pagi' || rawShift === 'Siang' || rawShift === 'Malam'
+        ? rawShift
+        : 'AUTO';
+    return {
+      uid: typeof data.uid === 'string' && data.uid ? data.uid : d.id,
+      nama: typeof data.nama === 'string' ? data.nama : '-',
+      bagian: typeof data.bagian === 'string' ? data.bagian : '',
+      keterangan: typeof data.keterangan === 'string' ? data.keterangan : '',
+      jk: typeof data.jk === 'string' ? data.jk : '',
+      isVip: Boolean(data.isVip),
+      active: data.active !== false,
+      shiftOverride,
+      employeeId:
+        typeof data.employeeId === 'string' && data.employeeId
+          ? data.employeeId
+          : undefined,
+      lastTapDateISO:
+        typeof data.lastTapDateISO === 'string'
+          ? data.lastTapDateISO
+          : undefined,
+      lastTapTimeWIB:
+        typeof data.lastTapTimeWIB === 'string'
+          ? data.lastTapTimeWIB
+          : undefined,
+      lastTapStatus:
+        typeof data.lastTapStatus === 'string'
+          ? normalizeRfidTapStatus(data.lastTapStatus)
+          : undefined,
+      totalTaps: typeof data.totalTaps === 'number' ? data.totalTaps : 0,
+    };
+  });
+
+  cards.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+  return cards;
+}
+
+export async function loadPimpinanRfidConfig(user: User): Promise<{
+  config: PimpinanRfidConfig;
+  exists: boolean;
+}> {
+  const path = 'pimpinan_rfid_config/settings';
+  const ref = doc(db, 'pimpinan_rfid_config', 'settings');
+  let snap: RestDocSnapshot;
+  try {
+    snap = await withSdkOrRest(
+      () => sdkGetDocSnapshot(ref),
+      (u) => restGetDoc(u, path),
+      user,
+      true
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, path);
+  }
+
+  if (!snap.exists()) {
+    return {
+      exists: false,
+      config: {
+        id: 'settings',
+        shiftConfig: { ...DEFAULT_RFID_SHIFT_CUTOFF },
+        deviceKeys: [],
+        fonnteConfig: { enabled: true, target: '', token: '' },
+        updatedByUid: user.uid,
+        updatedByEmail: (user.email || '').toLowerCase(),
+      },
+    };
+  }
+
+  const data = snap.data();
+  const rawShift = (data.shiftConfig ?? {}) as Partial<PimpinanRfidShiftCutoff>;
+  const rawKeys = Array.isArray(data.deviceKeys)
+    ? (data.deviceKeys as PimpinanRfidDeviceKeyEntry[])
+    : [];
+  const rawFonnte = (data.fonnteConfig ?? {}) as {
+    enabled?: unknown;
+    target?: unknown;
+    token?: unknown;
+  };
+
+  return {
+    exists: true,
+    config: {
+      id: 'settings',
+      shiftConfig: {
+        pagiStartHour:
+          typeof rawShift.pagiStartHour === 'number'
+            ? rawShift.pagiStartHour
+            : DEFAULT_RFID_SHIFT_CUTOFF.pagiStartHour,
+        pagiCutoff:
+          typeof rawShift.pagiCutoff === 'string'
+            ? rawShift.pagiCutoff
+            : DEFAULT_RFID_SHIFT_CUTOFF.pagiCutoff,
+        siangStartHour:
+          typeof rawShift.siangStartHour === 'number'
+            ? rawShift.siangStartHour
+            : DEFAULT_RFID_SHIFT_CUTOFF.siangStartHour,
+        siangCutoff:
+          typeof rawShift.siangCutoff === 'string'
+            ? rawShift.siangCutoff
+            : DEFAULT_RFID_SHIFT_CUTOFF.siangCutoff,
+        malamStartHour:
+          typeof rawShift.malamStartHour === 'number'
+            ? rawShift.malamStartHour
+            : DEFAULT_RFID_SHIFT_CUTOFF.malamStartHour,
+        malamCutoff:
+          typeof rawShift.malamCutoff === 'string'
+            ? rawShift.malamCutoff
+            : DEFAULT_RFID_SHIFT_CUTOFF.malamCutoff,
+        malamEndHour:
+          typeof rawShift.malamEndHour === 'number'
+            ? rawShift.malamEndHour
+            : DEFAULT_RFID_SHIFT_CUTOFF.malamEndHour,
+        pulangMinGapMinutes:
+          typeof rawShift.pulangMinGapMinutes === 'number'
+            ? rawShift.pulangMinGapMinutes
+            : DEFAULT_RFID_SHIFT_CUTOFF.pulangMinGapMinutes,
+      },
+      deviceKeys: rawKeys.filter(
+        (k) =>
+          Boolean(k) &&
+          typeof k.id === 'string' &&
+          typeof k.keyHash === 'string' &&
+          k.keyHash.length === 64
+      ),
+      fonnteConfig: {
+        enabled:
+          typeof rawFonnte.enabled === 'boolean' ? rawFonnte.enabled : true,
+        target: typeof rawFonnte.target === 'string' ? rawFonnte.target : '',
+        token: typeof rawFonnte.token === 'string' ? rawFonnte.token : '',
+      },
+      updatedByUid:
+        typeof data.updatedByUid === 'string' ? data.updatedByUid : user.uid,
+      updatedByEmail:
+        typeof data.updatedByEmail === 'string'
+          ? data.updatedByEmail
+          : (user.email || '').toLowerCase(),
+    },
+  };
+}
+
+export async function savePimpinanRfidConfigToFirestore(
+  user: User,
+  config: PimpinanRfidConfig,
+  existsHint: boolean
+): Promise<void> {
+  const path = 'pimpinan_rfid_config/settings';
+  const ref = doc(db, 'pimpinan_rfid_config', 'settings');
+  const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 254);
+  const cleanDeviceKeys = config.deviceKeys.slice(0, 20).map((k) => ({
+    id: k.id.slice(0, 64),
+    label: k.label.slice(0, 80),
+    keyHash: k.keyHash.slice(0, 64),
+    last4: k.last4.slice(0, 8),
+    active: Boolean(k.active),
+    createdAtISO: k.createdAtISO.slice(0, 40),
+  }));
+
+  const cleanFonnteTarget = (config.fonnteConfig?.target || '')
+    .trim()
+    .replace(/[^0-9a-zA-Z@.,_+\-]/g, '')
+    .slice(0, 120);
+  const cleanFonnteToken = (config.fonnteConfig?.token || '').trim().slice(0, 256);
+
+  const updatePayload = stripUndefinedDeep({
+    shiftConfig: config.shiftConfig,
+    deviceKeys: cleanDeviceKeys,
+    fonnteConfig: {
+      enabled: config.fonnteConfig?.enabled !== false,
+      target: cleanFonnteTarget,
+      ...(cleanFonnteToken ? { token: cleanFonnteToken } : {}),
+    },
+    updatedByUid: user.uid,
+    updatedByEmail: safeEmail,
+  });
+
+  let docExists = existsHint;
+  if (!docExists) {
+    try {
+      const snap = await withSdkOrRest(
+        () => sdkGetDocSnapshot(ref),
+        (u) => restGetDoc(u, path),
+        user,
+        true
+      );
+      docExists = snap.exists();
+    } catch {
+      docExists = false;
+    }
+  }
+
+  if (docExists) {
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(ref, {
+            ...updatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, path, updatePayload, ['updatedAt']),
+        user
+      );
+      return;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  const createPayload = stripUndefinedDeep({
+    id: 'settings',
+    ...updatePayload,
+  });
+  try {
+    await withSdkOrRest(
+      () =>
+        setDoc(ref, {
+          ...createPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      (u) =>
+        restSetDoc(u, path, createPayload as Record<string, unknown>, [
+          'createdAt',
+          'updatedAt',
+        ]),
+      user
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function upsertPimpinanRfidCardToFirestore(
+  user: User,
+  card: PimpinanRfidCard
+): Promise<PimpinanRfidCard> {
+  const cleanUid = card.uid.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 64);
+  if (!cleanUid) {
+    throw new Error('UID kartu RFID tidak valid.');
+  }
+  const path = `pimpinan_rfid_cards/${cleanUid}`;
+  const ref = doc(db, 'pimpinan_rfid_cards', cleanUid);
+
+  let existingSnap: RestDocSnapshot | null = null;
+  try {
+    existingSnap = await withSdkOrRest(
+      () => sdkGetDocSnapshot(ref),
+      (u) => restGetDoc(u, path),
+      user,
+      true
+    );
+  } catch {
+    existingSnap = null;
+  }
+
+  const cleanCard: PimpinanRfidCard = {
+    uid: cleanUid,
+    nama: card.nama.trim().slice(0, 120) || cleanUid,
+    bagian: card.bagian.trim().slice(0, 80),
+    keterangan: card.keterangan.trim().slice(0, 120),
+    jk: card.jk.trim().slice(0, 20),
+    isVip: Boolean(card.isVip),
+    active: card.active !== false,
+    shiftOverride: card.shiftOverride || 'AUTO',
+    employeeId: card.employeeId?.trim().slice(0, 64) || undefined,
+    totalTaps: typeof card.totalTaps === 'number' ? card.totalTaps : 0,
+    lastTapDateISO: card.lastTapDateISO,
+    lastTapTimeWIB: card.lastTapTimeWIB,
+    lastTapStatus: card.lastTapStatus,
+  };
+
+  if (existingSnap?.exists()) {
+    const updatePayload = stripUndefinedDeep({
+      nama: cleanCard.nama,
+      bagian: cleanCard.bagian,
+      keterangan: cleanCard.keterangan,
+      jk: cleanCard.jk,
+      isVip: cleanCard.isVip,
+      active: cleanCard.active,
+      shiftOverride: cleanCard.shiftOverride,
+      employeeId: cleanCard.employeeId ?? null,
+      totalTaps: cleanCard.totalTaps,
+    });
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(ref, {
+            ...updatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, path, updatePayload, ['updatedAt']),
+        user
+      );
+      return cleanCard;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  }
+
+  const createPayload = stripUndefinedDeep({
+    uid: cleanCard.uid,
+    nama: cleanCard.nama,
+    bagian: cleanCard.bagian,
+    keterangan: cleanCard.keterangan,
+    jk: cleanCard.jk,
+    isVip: cleanCard.isVip,
+    active: cleanCard.active,
+    shiftOverride: cleanCard.shiftOverride,
+    ...(cleanCard.employeeId ? { employeeId: cleanCard.employeeId } : {}),
+    totalTaps: cleanCard.totalTaps,
+  });
+
+  try {
+    await withSdkOrRest(
+      () =>
+        setDoc(ref, {
+          ...createPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      (u) =>
+        restSetDoc(u, path, createPayload as Record<string, unknown>, [
+          'createdAt',
+          'updatedAt',
+        ]),
+      user
+    );
+    return cleanCard;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deletePimpinanRfidCardFromFirestore(
+  user: User,
+  uid: string
+): Promise<void> {
+  const path = `pimpinan_rfid_cards/${uid}`;
+  try {
+    await withSdkOrRest(
+      () => deleteDoc(doc(db, 'pimpinan_rfid_cards', uid)),
+      (u) => restDeleteDoc(u, path),
+      user
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function deletePimpinanRfidLogFromFirestore(
+  user: User,
+  logId: string
+): Promise<void> {
+  const path = `pimpinan_rfid_logs/${logId}`;
+  try {
+    await withSdkOrRest(
+      () => deleteDoc(doc(db, 'pimpinan_rfid_logs', logId)),
+      (u) => restDeleteDoc(u, path),
+      user
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+function getJakartaClockPartsClient(nowMs: number): {
+  dateISO: string;
+  monthKey: string;
+  timeWIB: string;
+  hour: number;
+  minute: number;
+} {
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jakarta',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+  const parts = formatter.formatToParts(new Date(nowMs));
+  const map: Record<string, string> = {};
+  for (const p of parts) {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  }
+  const year = map.year || '2026';
+  const month = map.month || '01';
+  const day = map.day || '01';
+  const rawHour = Number(map.hour ?? '0');
+  const hour = rawHour === 24 ? 0 : rawHour;
+  const minute = Number(map.minute ?? '0');
+  const second = Number(map.second ?? '0');
+  return {
+    dateISO: `${year}-${month}-${day}`,
+    monthKey: `${year}-${month}`,
+    timeWIB: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}`,
+    hour,
+    minute,
+  };
+}
+
+function parseCutoffMinutesClient(hhmm: string, fallbackMinutes: number): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return fallbackMinutes;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+    return fallbackMinutes;
+  }
+  return h * 60 + min;
+}
+
+export async function recordPimpinanRfidTapClient(
+  user: User,
+  params: {
+    uid: string;
+    nama: string;
+    bagian?: string;
+    keterangan?: string;
+    jk?: string;
+    shiftConfig: PimpinanRfidShiftCutoff;
+  }
+): Promise<PimpinanRfidLog> {
+  const cleanUid = params.uid
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 64);
+  if (!cleanUid) {
+    throw new Error('UID kartu RFID wajib diisi.');
+  }
+  const cleanNama = params.nama.trim().slice(0, 120);
+  if (!cleanNama) {
+    throw new Error('Nama karyawan wajib diisi.');
+  }
+
+  const cleanBagian = (params.bagian || '').trim().slice(0, 80);
+  const cleanKet = (params.keterangan || '').trim().slice(0, 120);
+  const cleanJk = (params.jk || '').trim().slice(0, 20);
+  const shiftConfig = params.shiftConfig;
+
+  const nowMs = Date.now();
+  const { dateISO, monthKey, timeWIB, hour, minute } = getJakartaClockPartsClient(nowMs);
+  const currentMinOfDay = hour * 60 + minute;
+
+  const cardPath = `pimpinan_rfid_cards/${cleanUid}`;
+  const cardRef = doc(db, 'pimpinan_rfid_cards', cleanUid);
+  let cardSnap: RestDocSnapshot | null = null;
+  try {
+    cardSnap = await withSdkOrRest(
+      () => sdkGetDocSnapshot(cardRef),
+      (u) => restGetDoc(u, cardPath),
+      user,
+      true
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, cardPath);
+  }
+
+  const cardData = cardSnap?.exists() ? cardSnap.data() : undefined;
+  if (cardData && cardData.active === false) {
+    throw new Error('Kartu RFID sedang dinonaktifkan oleh Pimpinan.');
+  }
+
+  const resolvedNama =
+    typeof cardData?.nama === 'string' && cardData.nama.trim().length > 0
+      ? cardData.nama.trim().slice(0, 120)
+      : cleanNama;
+  const resolvedBagian =
+    typeof cardData?.bagian === 'string' && cardData.bagian.trim().length > 0
+      ? cardData.bagian.trim().slice(0, 80)
+      : cleanBagian;
+  const resolvedKeterangan =
+    typeof cardData?.keterangan === 'string' && cardData.keterangan.trim().length > 0
+      ? cardData.keterangan.trim().slice(0, 120)
+      : cleanKet;
+  const resolvedJk =
+    typeof cardData?.jk === 'string' && cardData.jk.trim().length > 0
+      ? cardData.jk.trim().slice(0, 20)
+      : cleanJk;
+  const resolvedEmployeeId =
+    typeof cardData?.employeeId === 'string' && cardData.employeeId.trim().length > 0
+      ? cardData.employeeId.trim().slice(0, 64)
+      : undefined;
+
+  const isVip =
+    Boolean(cardData?.isVip) ||
+    resolvedKeterangan.toUpperCase().includes('VIP');
+
+  const logsPath = 'pimpinan_rfid_logs';
+  let todayDocs: Array<{ id: string; data: () => Record<string, unknown> }> = [];
+  try {
+    todayDocs = await withSdkOrRest(
+      async () => {
+        const q = query(
+          collection(db, logsPath),
+          where('dateISO', '==', dateISO),
+          limit(500)
+        );
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => ({
+          id: d.id,
+          data: () => d.data() as Record<string, unknown>,
+        }));
+      },
+      (u) =>
+        restListCollection(u, '', logsPath, 500, {
+          fieldPath: 'dateISO',
+          stringValue: dateISO,
+        }),
+      user,
+      true
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, logsPath);
+  }
+
+  const sameCardTapsToday = todayDocs
+    .map((d) => d.data())
+    .filter((d) => d.uid === cleanUid && typeof d.timestampMs === 'number')
+    .sort((a, b) => (a.timestampMs as number) - (b.timestampMs as number));
+
+  let tapType: RfidTapType = 'MASUK';
+  if (sameCardTapsToday.length > 0) {
+    const firstTapMs = sameCardTapsToday[0].timestampMs as number;
+    const gapMinutes = (nowMs - firstTapMs) / 60000;
+    if (gapMinutes >= shiftConfig.pulangMinGapMinutes) {
+      tapType = 'PULANG';
+    }
+  }
+
+  let shift: RfidShiftName = 'Non';
+  const shiftOverride = cardData?.shiftOverride;
+  if (
+    shiftOverride === 'Pagi' ||
+    shiftOverride === 'Siang' ||
+    shiftOverride === 'Malam'
+  ) {
+    shift = shiftOverride;
+  } else if (hour >= shiftConfig.pagiStartHour && hour < shiftConfig.siangStartHour) {
+    shift = 'Pagi';
+  } else if (hour >= shiftConfig.siangStartHour && hour < shiftConfig.malamStartHour) {
+    shift = 'Siang';
+  } else if (hour >= shiftConfig.malamStartHour && hour <= shiftConfig.malamEndHour) {
+    shift = 'Malam';
+  }
+
+  let status: RfidTapStatus = 'ONTIME';
+  let lateMinutes = 0;
+
+  if (tapType === 'PULANG') {
+    status = 'PULANG';
+  } else if (isVip) {
+    status = 'VIP';
+  } else if (shift === 'Pagi') {
+    const cutoff = parseCutoffMinutesClient(shiftConfig.pagiCutoff, 8 * 60 + 10);
+    if (currentMinOfDay > cutoff) {
+      status = 'TERLAMBAT';
+      lateMinutes = currentMinOfDay - cutoff;
+    }
+  } else if (shift === 'Siang') {
+    const cutoff = parseCutoffMinutesClient(shiftConfig.siangCutoff, 12 * 60 + 10);
+    if (currentMinOfDay > cutoff) {
+      status = 'TERLAMBAT';
+      lateMinutes = currentMinOfDay - cutoff;
+    }
+  } else if (shift === 'Malam') {
+    const cutoff = parseCutoffMinutesClient(shiftConfig.malamCutoff, 14 * 60 + 10);
+    if (currentMinOfDay > cutoff) {
+      status = 'TERLAMBAT';
+      lateMinutes = currentMinOfDay - cutoff;
+    }
+  }
+
+  const logId = `${dateISO}_${cleanUid}_${nowMs}`;
+  const logEntry: PimpinanRfidLog = {
+    id: logId,
+    uid: cleanUid,
+    nama: resolvedNama,
+    bagian: resolvedBagian,
+    keterangan: resolvedKeterangan,
+    jk: resolvedJk,
+    dateISO,
+    monthKey,
+    timeWIB,
+    timestampMs: nowMs,
+    shift,
+    tapType,
+    status,
+    lateMinutes,
+    isVip,
+    ...(resolvedEmployeeId ? { employeeId: resolvedEmployeeId } : {}),
+    source: 'pimpinan_web',
+  };
+
+  const logDocPath = `pimpinan_rfid_logs/${logId}`;
+  const logPayload = stripUndefinedDeep({ ...logEntry });
+  try {
+    await withSdkOrRest(
+      () =>
+        setDoc(doc(db, 'pimpinan_rfid_logs', logId), {
+          ...logPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      (u) =>
+        restSetDoc(u, logDocPath, logPayload as Record<string, unknown>, [
+          'createdAt',
+          'updatedAt',
+        ]),
+      user
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, logDocPath);
+  }
+
+  if (cardSnap?.exists()) {
+    const prevTaps =
+      typeof cardData?.totalTaps === 'number' ? cardData.totalTaps : 0;
+    const cardUpdatePayload = stripUndefinedDeep({
+      lastTapDateISO: dateISO,
+      lastTapTimeWIB: timeWIB,
+      lastTapStatus: status,
+      totalTaps: prevTaps + 1,
+    });
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(cardRef, {
+            ...cardUpdatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, cardPath, cardUpdatePayload, ['updatedAt']),
+        user
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, cardPath);
+    }
+  } else {
+    const cardCreatePayload = stripUndefinedDeep({
+      uid: cleanUid,
+      nama: resolvedNama,
+      bagian: resolvedBagian,
+      keterangan: resolvedKeterangan,
+      jk: resolvedJk,
+      isVip,
+      active: true,
+      shiftOverride: 'AUTO',
+      lastTapDateISO: dateISO,
+      lastTapTimeWIB: timeWIB,
+      lastTapStatus: status,
+      totalTaps: 1,
+    });
+    try {
+      await withSdkOrRest(
+        () =>
+          setDoc(cardRef, {
+            ...cardCreatePayload,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          }),
+        (u) =>
+          restSetDoc(u, cardPath, cardCreatePayload as Record<string, unknown>, [
+            'createdAt',
+            'updatedAt',
+          ]),
+        user
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, cardPath);
+    }
+  }
+
+  return logEntry;
+}
+
+
 

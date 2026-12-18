@@ -501,6 +501,81 @@ export interface PimpinanPayrollMonthData {
 
 export type PimpinanPayrollStore = Record<string, PimpinanPayrollMonthData>;
 
+export type RfidShiftName = 'Pagi' | 'Siang' | 'Malam' | 'Non';
+export type RfidTapType = 'MASUK' | 'PULANG';
+export type RfidTapStatus = 'ONTIME' | 'TERLAMBAT' | 'VIP' | 'PULANG';
+
+export interface PimpinanRfidLog {
+  id: string;
+  uid: string;
+  nama: string;
+  bagian: string;
+  keterangan: string;
+  jk: string;
+  dateISO: string;
+  monthKey: string;
+  timeWIB: string;
+  timestampMs: number;
+  shift: RfidShiftName;
+  tapType: RfidTapType;
+  status: RfidTapStatus;
+  lateMinutes: number;
+  isVip: boolean;
+  employeeId?: string;
+  source: string;
+}
+
+export interface PimpinanRfidCard {
+  uid: string;
+  nama: string;
+  bagian: string;
+  keterangan: string;
+  jk: string;
+  isVip: boolean;
+  active: boolean;
+  shiftOverride: 'AUTO' | 'Pagi' | 'Siang' | 'Malam';
+  employeeId?: string;
+  lastTapDateISO?: string;
+  lastTapTimeWIB?: string;
+  lastTapStatus?: RfidTapStatus;
+  totalTaps: number;
+}
+
+export interface PimpinanRfidDeviceKeyEntry {
+  id: string;
+  label: string;
+  keyHash: string;
+  last4: string;
+  active: boolean;
+  createdAtISO: string;
+}
+
+export interface PimpinanRfidShiftCutoff {
+  pagiStartHour: number;
+  pagiCutoff: string;
+  siangStartHour: number;
+  siangCutoff: string;
+  malamStartHour: number;
+  malamCutoff: string;
+  malamEndHour: number;
+  pulangMinGapMinutes: number;
+}
+
+export interface PimpinanRfidFonnteConfig {
+  enabled: boolean;
+  target: string;
+  token?: string;
+}
+
+export interface PimpinanRfidConfig {
+  id: 'settings';
+  shiftConfig: PimpinanRfidShiftCutoff;
+  deviceKeys: PimpinanRfidDeviceKeyEntry[];
+  fonnteConfig?: PimpinanRfidFonnteConfig;
+  updatedByUid: string;
+  updatedByEmail: string;
+}
+
 export type ActiveTab =
   | 'home'
   | 'input'
@@ -518,7 +593,8 @@ export type ActiveTab =
   | 'print'
   | 'history'
   | 'akses_akun'
-  | 'pimpinan_gaji';
+  | 'pimpinan_gaji'
+  | 'pimpinan_absensi_rfid';
 export type ItemFilter =
   | 'all'
   | 'to_buy'
