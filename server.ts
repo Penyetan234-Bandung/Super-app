@@ -6,7 +6,7 @@ import path from 'node:path';
 import {
   processRfidAbsensiRequest,
   processRfidManageRequest,
-} from './server/absensiHandler.ts';
+} from './server/absensiHandler.mjs';
 
 async function startServer() {
   const app = express();

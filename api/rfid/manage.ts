@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { processRfidManageRequest } from '../../server/absensiHandler.ts';
+import { processRfidManageRequest } from '../../server/absensiHandler.mjs';
 
 interface VercelLikeRequest extends IncomingMessage {
   body?: unknown;
@@ -28,38 +28,49 @@ async function readRawRequestBody(req: IncomingMessage): Promise<string> {
   });
 }
 
+function sendJsonResponse(
+  res: VercelLikeResponse,
+  statusCode: number,
+  body: Record<string, unknown>
+): void {
+  if (typeof res.status === 'function') {
+    const statusTarget = res.status(statusCode);
+    if (typeof statusTarget?.json === 'function') {
+      statusTarget.json(body);
+      return;
+    }
+  }
+  res.statusCode = statusCode;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(body));
+}
+
 export default async function handler(
   req: VercelLikeRequest,
   res: VercelLikeResponse
 ): Promise<void> {
-  let rawBody: string | undefined;
-  if (req.body === undefined && req.method === 'POST') {
-    try {
-      rawBody = await readRawRequestBody(req);
-    } catch {
-      res.statusCode = 413;
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.end(JSON.stringify({ ok: false, error: 'Payload terlalu besar.' }));
-      return;
+  try {
+    let rawBody: string | undefined;
+    if (req.body === undefined && req.method === 'POST') {
+      try {
+        rawBody = await readRawRequestBody(req);
+      } catch {
+        sendJsonResponse(res, 413, { ok: false, error: 'Payload terlalu besar.' });
+        return;
+      }
     }
+
+    const result = await processRfidManageRequest({
+      method: req.method,
+      body: req.body,
+      rawBody,
+      headers: req.headers,
+    });
+    sendJsonResponse(res, result.statusCode, result.body);
+  } catch (err) {
+    sendJsonResponse(res, 500, {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Internal server error',
+    });
   }
-
-  const result = await processRfidManageRequest({
-    method: req.method,
-    body: req.body,
-    rawBody,
-    headers: req.headers,
-  });
-
-  if (typeof res.status === 'function') {
-    const statusTarget = res.status(result.statusCode);
-    if (typeof statusTarget?.json === 'function') {
-      statusTarget.json(result.body);
-      return;
-    }
-  }
-
-  res.statusCode = result.statusCode;
-  res.setHeader('Content-Type', 'application/json; charset=utf-8');
-  res.end(JSON.stringify(result.body));
 }

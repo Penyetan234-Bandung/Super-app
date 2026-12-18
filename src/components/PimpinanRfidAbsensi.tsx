@@ -141,9 +141,16 @@ export const PimpinanRfidAbsensi: React.FC<PimpinanRfidAbsensiProps> = ({
         },
         body: JSON.stringify(payload),
       });
-      const json = (await res.json()) as { ok?: boolean; error?: string } & T;
-      if (!res.ok || json.ok === false) {
-        throw new Error(json.error || `HTTP ${res.status}`);
+      const rawText = await res.text();
+      let json: ({ ok?: boolean; error?: string } & T) | null = null;
+      try {
+        json = JSON.parse(rawText) as { ok?: boolean; error?: string } & T;
+      } catch {
+        json = null;
+      }
+      if (!res.ok || !json || json.ok === false) {
+        const fallback = rawText.trim().slice(0, 180) || `HTTP ${res.status}`;
+        throw new Error(json?.error || fallback);
       }
       return json;
     },

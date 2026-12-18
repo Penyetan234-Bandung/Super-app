@@ -1,28 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cert, getApp, getApps, initializeApp } from 'firebase-admin/app';
-import type { App, ServiceAccount } from 'firebase-admin/app';
+import { cert, getApps, initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import type { Firestore } from 'firebase-admin/firestore';
 
-export type RfidShiftName = 'Pagi' | 'Siang' | 'Malam' | 'Non';
-export type RfidTapType = 'MASUK' | 'PULANG';
-export type RfidTapStatus = 'ONTIME' | 'TERLAMBAT' | 'VIP' | 'PULANG';
-
-export interface RfidShiftCutoffConfig {
-  pagiStartHour: number;
-  pagiCutoff: string;
-  siangStartHour: number;
-  siangCutoff: string;
-  malamStartHour: number;
-  malamCutoff: string;
-  malamEndHour: number;
-  pulangMinGapMinutes: number;
-}
-
-export const DEFAULT_SHIFT_CUTOFF: RfidShiftCutoffConfig = {
+export const DEFAULT_SHIFT_CUTOFF = {
   pagiStartHour: 5,
   pagiCutoff: '08:10',
   siangStartHour: 11,
@@ -33,20 +16,19 @@ export const DEFAULT_SHIFT_CUTOFF: RfidShiftCutoffConfig = {
   pulangMinGapMinutes: 90,
 };
 
+const DEFAULT_MAIN_PROJECT_ID = 'sustained-calling-xg33w';
+const DEFAULT_MAIN_DATABASE_ID =
+  'ai-studio-penyetan234super-27876079-832e-48b9-9567-32951596abf9';
 const DEFAULT_RFID_PROJECT_ID = 'rfid-8a02b';
 
-interface FirebaseLocalConfig {
-  projectId?: string;
-  firestoreDatabaseId?: string;
-}
+/** @type {import('firebase-admin/firestore').Firestore | null} */
+let cachedRfidFirestore = null;
 
-let cachedRfidFirestore: Firestore | null = null;
-
-function readMainFirebaseConfig(): FirebaseLocalConfig {
+function readMainFirebaseConfig() {
   try {
     const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
     if (fs.existsSync(configPath)) {
-      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as FirebaseLocalConfig;
+      const parsed = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
       return parsed ?? {};
     }
   } catch {
@@ -55,66 +37,85 @@ function readMainFirebaseConfig(): FirebaseLocalConfig {
   return {};
 }
 
-function getMainFirebaseInfo(): { projectId: string; databaseId: string } {
+function getMainFirebaseInfo() {
   const localCfg = readMainFirebaseConfig();
-  const projectId = (
+  const projectId = String(
     process.env.FIREBASE_PROJECT_ID ||
-    process.env.VITE_FIREBASE_PROJECT_ID ||
-    localCfg.projectId ||
-    ''
+      process.env.VITE_FIREBASE_PROJECT_ID ||
+      localCfg.projectId ||
+      DEFAULT_MAIN_PROJECT_ID
   ).trim();
-  const databaseId = (
+  const databaseId = String(
     process.env.FIREBASE_FIRESTORE_DATABASE_ID ||
-    process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
-    localCfg.firestoreDatabaseId ||
-    '(default)'
+      process.env.VITE_FIREBASE_FIRESTORE_DATABASE_ID ||
+      localCfg.firestoreDatabaseId ||
+      DEFAULT_MAIN_DATABASE_ID
   ).trim();
-  if (!projectId || projectId === 'remixed-project-id') {
-    throw new Error('Main Firebase projectId is not configured.');
-  }
-  return { projectId, databaseId };
+  return {
+    projectId:
+      projectId && projectId !== 'remixed-project-id'
+        ? projectId
+        : DEFAULT_MAIN_PROJECT_ID,
+    databaseId:
+      databaseId && databaseId !== 'remixed-firestore-database-id'
+        ? databaseId
+        : DEFAULT_MAIN_DATABASE_ID,
+  };
 }
 
-function getMainAuthApp(): App {
+function getMainAuthApp() {
   const { projectId } = getMainFirebaseInfo();
   const existing = getApps().find((a) => a.name === 'main-auth');
   if (existing) return existing;
   return initializeApp({ projectId }, 'main-auth');
 }
 
-function getRfidFirestore(): Firestore {
+function parseServiceAccountJson(rawInput) {
+  let raw = String(rawInput || '').trim();
+  if (!raw) return null;
+  if (
+    (raw.startsWith("'") && raw.endsWith("'")) ||
+    (raw.startsWith('"') && raw.endsWith('"') && raw.slice(1, -1).trim().startsWith('{'))
+  ) {
+    raw = raw.slice(1, -1).trim();
+  }
+  try {
+    return JSON.parse(raw);
+  } catch {
+    // Handle multi-line pasted private_key newlines if someone pasted raw multiline JSON
+    const escapedNewlines = raw.replace(/\r?\n/g, '\\n');
+    try {
+      return JSON.parse(escapedNewlines);
+    } catch {
+      throw new Error(
+        'Format JSON pada env RFID_FIREBASE_SERVICE_ACCOUNT_JSON tidak valid. Salin ulang isi utuh file .json dari Firebase Console.'
+      );
+    }
+  }
+}
+
+function getRfidFirestore() {
   if (cachedRfidFirestore) return cachedRfidFirestore;
 
-  const saJson = (
+  const saJson = String(
     process.env.RFID_FIREBASE_SERVICE_ACCOUNT_JSON ||
-    process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
-    ''
+      process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
+      ''
   ).trim();
 
-  let parsedSa: ServiceAccount | null = null;
-  if (saJson) {
-    parsedSa = JSON.parse(saJson) as ServiceAccount;
-  }
-
+  const parsedSa = saJson ? parseServiceAccountJson(saJson) : null;
   const saProjectId =
-    parsedSa && typeof (parsedSa as { project_id?: unknown }).project_id === 'string'
-      ? String((parsedSa as { project_id?: string }).project_id).trim()
+    parsedSa && typeof parsedSa.project_id === 'string'
+      ? parsedSa.project_id.trim()
       : '';
 
-  const projectId = (
-    process.env.RFID_FIREBASE_PROJECT_ID ||
-    saProjectId ||
-    DEFAULT_RFID_PROJECT_ID
+  const projectId = String(
+    process.env.RFID_FIREBASE_PROJECT_ID || saProjectId || DEFAULT_RFID_PROJECT_ID
   ).trim();
 
-  const databaseId = (
-    process.env.RFID_FIREBASE_DATABASE_ID ||
-    '(default)'
+  const databaseId = String(
+    process.env.RFID_FIREBASE_DATABASE_ID || '(default)'
   ).trim();
-
-  if (!projectId) {
-    throw new Error('RFID Firebase projectId is not configured.');
-  }
 
   let app = getApps().find((a) => a.name === 'rfid-backend');
   if (!app) {
@@ -138,12 +139,15 @@ function getRfidFirestore(): Firestore {
   return cachedRfidFirestore;
 }
 
-function sha256Hex(value: string): string {
+function sha256Hex(value) {
   return crypto.createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
-function timingSafeHashMatch(candidateHashHex: string, targetHashHex: string): boolean {
-  if (!/^[0-9a-f]{64}$/i.test(candidateHashHex) || !/^[0-9a-f]{64}$/i.test(targetHashHex)) {
+function timingSafeHashMatch(candidateHashHex, targetHashHex) {
+  if (
+    !/^[0-9a-f]{64}$/i.test(candidateHashHex) ||
+    !/^[0-9a-f]{64}$/i.test(targetHashHex)
+  ) {
     return false;
   }
   const a = Buffer.from(candidateHashHex.toLowerCase(), 'hex');
@@ -152,40 +156,41 @@ function timingSafeHashMatch(candidateHashHex: string, targetHashHex: string): b
   return crypto.timingSafeEqual(a, b);
 }
 
-function sanitizeCardUid(raw: string): string {
+function sanitizeCardUid(raw) {
   return raw.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 64);
 }
 
-function sanitizeString(val: unknown, maxLen: number): string {
+function sanitizeString(val, maxLen) {
   if (typeof val !== 'string') return '';
   return val.trim().slice(0, maxLen);
 }
 
-function sanitizeFonnteTarget(raw: string): string {
+function sanitizeFonnteTarget(raw) {
   return raw
     .trim()
     .replace(/[^0-9a-zA-Z@.,_+\-]/g, '')
     .slice(0, 120);
 }
 
-function parseCutoffMinutes(hhmm: string, fallbackMinutes: number): number {
-  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+function parseCutoffMinutes(hhmm, fallbackMinutes) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
   if (!m) return fallbackMinutes;
   const h = Number(m[1]);
   const min = Number(m[2]);
-  if (!Number.isFinite(h) || !Number.isFinite(min) || h < 0 || h > 23 || min < 0 || min > 59) {
+  if (
+    !Number.isFinite(h) ||
+    !Number.isFinite(min) ||
+    h < 0 ||
+    h > 23 ||
+    min < 0 ||
+    min > 59
+  ) {
     return fallbackMinutes;
   }
   return h * 60 + min;
 }
 
-function getJakartaClockParts(nowMs: number): {
-  dateISO: string;
-  monthKey: string;
-  timeWIB: string;
-  hour: number;
-  minute: number;
-} {
+function getJakartaClockParts(nowMs) {
   const formatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: 'Asia/Jakarta',
     year: 'numeric',
@@ -197,7 +202,8 @@ function getJakartaClockParts(nowMs: number): {
     hour12: false,
   });
   const parts = formatter.formatToParts(new Date(nowMs));
-  const map: Record<string, string> = {};
+  /** @type {Record<string, string>} */
+  const map = {};
   for (const p of parts) {
     if (p.type !== 'literal') {
       map[p.type] = p.value;
@@ -216,7 +222,7 @@ function getJakartaClockParts(nowMs: number): {
   return { dateISO, monthKey, timeWIB, hour, minute };
 }
 
-function toAllowedAccountIdServer(email: string): string {
+function toAllowedAccountIdServer(email) {
   return email
     .trim()
     .toLowerCase()
@@ -224,24 +230,7 @@ function toAllowedAccountIdServer(email: string): string {
     .slice(0, 128);
 }
 
-interface ResolvedFonnteSettings {
-  enabled: boolean;
-  token: string;
-  target: string;
-}
-
-function buildFonnteAttendanceMessage(params: {
-  nama: string;
-  bagian: string;
-  keterangan: string;
-  uid: string;
-  dateISO: string;
-  timeWIB: string;
-  shift: RfidShiftName;
-  tapType: RfidTapType;
-  status: RfidTapStatus;
-  lateMinutes: number;
-}): string {
+function buildFonnteAttendanceMessage(params) {
   const header =
     params.status === 'TERLAMBAT'
       ? '⚠️ *ABSENSI TERLAMBAT — PENYETAN 234*'
@@ -276,10 +265,7 @@ function buildFonnteAttendanceMessage(params: {
   return lines.join('\n');
 }
 
-async function sendFonnteNotification(
-  settings: ResolvedFonnteSettings,
-  message: string
-): Promise<{ sent: boolean; status: 'sent' | 'skipped' | 'failed'; reason?: string }> {
+async function sendFonnteNotification(settings, message) {
   if (!settings.enabled) {
     return { sent: false, status: 'skipped', reason: 'disabled' };
   }
@@ -307,13 +293,9 @@ async function sendFonnteNotification(
     clearTimeout(timeoutId);
 
     const rawText = await response.text();
-    let parsed: { status?: unknown; reason?: unknown; detail?: unknown } | null = null;
+    let parsed = null;
     try {
-      parsed = JSON.parse(rawText) as {
-        status?: unknown;
-        reason?: unknown;
-        detail?: unknown;
-      };
+      parsed = JSON.parse(rawText);
     } catch {
       parsed = null;
     }
@@ -341,24 +323,9 @@ async function sendFonnteNotification(
   }
 }
 
-export interface AbsensiApiRequest {
-  method?: string;
-  body?: unknown;
-  rawBody?: string;
-  headers?: Record<string, string | string[] | undefined>;
-}
-
-export interface AbsensiApiResponse {
-  statusCode: number;
-  body: Record<string, unknown>;
-}
-
-function parseRequestBody(req: AbsensiApiRequest): {
-  data: Record<string, unknown> | null;
-  error?: { statusCode: number; message: string };
-} {
+function parseRequestBody(req) {
   if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
-    return { data: req.body as Record<string, unknown> };
+    return { data: req.body };
   }
   const raw =
     typeof req.body === 'string' && req.body.trim().length > 0
@@ -368,43 +335,35 @@ function parseRequestBody(req: AbsensiApiRequest): {
         : '';
 
   if (!raw) {
-    return { data: null, error: { statusCode: 400, message: 'Body JSON tidak ditemukan.' } };
+    return {
+      data: null,
+      error: { statusCode: 400, message: 'Body JSON tidak ditemukan.' },
+    };
   }
   if (raw.length > 16384) {
-    return { data: null, error: { statusCode: 413, message: 'Payload terlalu besar.' } };
+    return {
+      data: null,
+      error: { statusCode: 413, message: 'Payload terlalu besar.' },
+    };
   }
   try {
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return { data: parsed as Record<string, unknown> };
+      return { data: parsed };
     }
-    return { data: null, error: { statusCode: 400, message: 'Format JSON tidak valid.' } };
+    return {
+      data: null,
+      error: { statusCode: 400, message: 'Format JSON tidak valid.' },
+    };
   } catch {
-    return { data: null, error: { statusCode: 400, message: 'Format JSON tidak valid.' } };
+    return {
+      data: null,
+      error: { statusCode: 400, message: 'Format JSON tidak valid.' },
+    };
   }
 }
 
-interface LoadedRfidSettings {
-  exists: boolean;
-  shiftConfig: RfidShiftCutoffConfig;
-  deviceKeys: Array<{
-    id: string;
-    label: string;
-    keyHash: string;
-    last4: string;
-    active: boolean;
-    createdAtISO: string;
-  }>;
-  fonnteConfig: {
-    enabled: boolean;
-    target: string;
-    token: string;
-  };
-  updatedByUid: string;
-  updatedByEmail: string;
-}
-
-async function readRfidConfigDoc(db: Firestore): Promise<LoadedRfidSettings> {
+async function readRfidConfigDoc(db) {
   const cfgSnap = await db.collection('pimpinan_rfid_config').doc('settings').get();
   if (!cfgSnap.exists) {
     return {
@@ -417,31 +376,41 @@ async function readRfidConfigDoc(db: Firestore): Promise<LoadedRfidSettings> {
     };
   }
   const cfgData = cfgSnap.data() ?? {};
-  const sc = (cfgData.shiftConfig ?? {}) as Partial<RfidShiftCutoffConfig>;
+  const sc = cfgData.shiftConfig ?? {};
   const rawKeys = Array.isArray(cfgData.deviceKeys) ? cfgData.deviceKeys : [];
-  const rawFonnte = (cfgData.fonnteConfig ?? {}) as {
-    enabled?: unknown;
-    target?: unknown;
-    token?: unknown;
-  };
+  const rawFonnte = cfgData.fonnteConfig ?? {};
 
   return {
     exists: true,
     shiftConfig: {
       pagiStartHour:
-        typeof sc.pagiStartHour === 'number' ? sc.pagiStartHour : DEFAULT_SHIFT_CUTOFF.pagiStartHour,
+        typeof sc.pagiStartHour === 'number'
+          ? sc.pagiStartHour
+          : DEFAULT_SHIFT_CUTOFF.pagiStartHour,
       pagiCutoff:
-        typeof sc.pagiCutoff === 'string' ? sc.pagiCutoff : DEFAULT_SHIFT_CUTOFF.pagiCutoff,
+        typeof sc.pagiCutoff === 'string'
+          ? sc.pagiCutoff
+          : DEFAULT_SHIFT_CUTOFF.pagiCutoff,
       siangStartHour:
-        typeof sc.siangStartHour === 'number' ? sc.siangStartHour : DEFAULT_SHIFT_CUTOFF.siangStartHour,
+        typeof sc.siangStartHour === 'number'
+          ? sc.siangStartHour
+          : DEFAULT_SHIFT_CUTOFF.siangStartHour,
       siangCutoff:
-        typeof sc.siangCutoff === 'string' ? sc.siangCutoff : DEFAULT_SHIFT_CUTOFF.siangCutoff,
+        typeof sc.siangCutoff === 'string'
+          ? sc.siangCutoff
+          : DEFAULT_SHIFT_CUTOFF.siangCutoff,
       malamStartHour:
-        typeof sc.malamStartHour === 'number' ? sc.malamStartHour : DEFAULT_SHIFT_CUTOFF.malamStartHour,
+        typeof sc.malamStartHour === 'number'
+          ? sc.malamStartHour
+          : DEFAULT_SHIFT_CUTOFF.malamStartHour,
       malamCutoff:
-        typeof sc.malamCutoff === 'string' ? sc.malamCutoff : DEFAULT_SHIFT_CUTOFF.malamCutoff,
+        typeof sc.malamCutoff === 'string'
+          ? sc.malamCutoff
+          : DEFAULT_SHIFT_CUTOFF.malamCutoff,
       malamEndHour:
-        typeof sc.malamEndHour === 'number' ? sc.malamEndHour : DEFAULT_SHIFT_CUTOFF.malamEndHour,
+        typeof sc.malamEndHour === 'number'
+          ? sc.malamEndHour
+          : DEFAULT_SHIFT_CUTOFF.malamEndHour,
       pulangMinGapMinutes:
         typeof sc.pulangMinGapMinutes === 'number'
           ? sc.pulangMinGapMinutes
@@ -449,12 +418,12 @@ async function readRfidConfigDoc(db: Firestore): Promise<LoadedRfidSettings> {
     },
     deviceKeys: rawKeys
       .filter(
-        (entry): entry is Record<string, unknown> =>
+        (entry) =>
           Boolean(entry) &&
           typeof entry === 'object' &&
-          typeof (entry as { id?: unknown }).id === 'string' &&
-          typeof (entry as { keyHash?: unknown }).keyHash === 'string' &&
-          (entry as { keyHash: string }).keyHash.length === 64
+          typeof entry.id === 'string' &&
+          typeof entry.keyHash === 'string' &&
+          entry.keyHash.length === 64
       )
       .map((entry) => ({
         id: String(entry.id).slice(0, 64),
@@ -480,34 +449,7 @@ async function readRfidConfigDoc(db: Firestore): Promise<LoadedRfidSettings> {
   };
 }
 
-async function recordRfidTapToFirestore(params: {
-  db: Firestore;
-  cfg: LoadedRfidSettings;
-  uid: string;
-  nama: string;
-  bagian: string;
-  keterangan: string;
-  jk: string;
-  source: string;
-}): Promise<
-  | { ok: false; statusCode: number; error: string }
-  | {
-      ok: true;
-      logId: string;
-      uid: string;
-      nama: string;
-      shift: RfidShiftName;
-      tapType: RfidTapType;
-      status: RfidTapStatus;
-      lateMinutes: number;
-      dateISO: string;
-      timeWIB: string;
-      lcdMessage: string;
-      whatsappSent: boolean;
-      whatsappStatus: 'sent' | 'skipped' | 'failed';
-      whatsappReason?: string;
-    }
-> {
+async function recordRfidTapToFirestore(params) {
   const { db, cfg, uid, nama, bagian, keterangan, jk, source } = params;
   const shiftConfig = cfg.shiftConfig;
 
@@ -559,18 +501,18 @@ async function recordRfidTapToFirestore(params: {
   const sameCardTapsToday = todaySnap.docs
     .map((d) => d.data())
     .filter((d) => d.uid === uid && typeof d.timestampMs === 'number')
-    .sort((a, b) => (a.timestampMs as number) - (b.timestampMs as number));
+    .sort((a, b) => a.timestampMs - b.timestampMs);
 
-  let tapType: RfidTapType = 'MASUK';
+  let tapType = 'MASUK';
   if (sameCardTapsToday.length > 0) {
-    const firstTapMs = sameCardTapsToday[0].timestampMs as number;
+    const firstTapMs = sameCardTapsToday[0].timestampMs;
     const gapMinutes = (nowMs - firstTapMs) / 60000;
     if (gapMinutes >= shiftConfig.pulangMinGapMinutes) {
       tapType = 'PULANG';
     }
   }
 
-  let shift: RfidShiftName = 'Non';
+  let shift = 'Non';
   const shiftOverride = cardData?.shiftOverride;
   if (
     shiftOverride === 'Pagi' ||
@@ -586,7 +528,7 @@ async function recordRfidTapToFirestore(params: {
     shift = 'Malam';
   }
 
-  let status: RfidTapStatus = 'ONTIME';
+  let status = 'ONTIME';
   let lateMinutes = 0;
 
   if (tapType === 'PULANG') {
@@ -616,7 +558,8 @@ async function recordRfidTapToFirestore(params: {
   }
 
   const logId = `${dateISO}_${uid}_${nowMs}`;
-  const logDoc: Record<string, unknown> = {
+  /** @type {Record<string, unknown>} */
+  const logDoc = {
     id: logId,
     uid,
     nama: resolvedNama,
@@ -669,11 +612,11 @@ async function recordRfidTapToFirestore(params: {
     });
   }
 
-  const fonnteSettings: ResolvedFonnteSettings = {
+  const fonnteSettings = {
     enabled: cfg.fonnteConfig.enabled,
-    token: (process.env.FONNTE_TOKEN || cfg.fonnteConfig.token || '').trim(),
+    token: String(process.env.FONNTE_TOKEN || cfg.fonnteConfig.token || '').trim(),
     target: sanitizeFonnteTarget(
-      process.env.FONNTE_TARGET || cfg.fonnteConfig.target || ''
+      String(process.env.FONNTE_TARGET || cfg.fonnteConfig.target || '')
     ),
   };
 
@@ -693,7 +636,6 @@ async function recordRfidTapToFirestore(params: {
     })
   );
 
-  // ESP8266 checks `response.indexOf("TERLAMBAT") >= 0` for late buzzer/LCD.
   const lcdMessage =
     status === 'TERLAMBAT'
       ? `TERLAMBAT ${lateMinutes} MENIT`
@@ -719,108 +661,97 @@ async function recordRfidTapToFirestore(params: {
   };
 }
 
-function formatRfidAdminError(err: unknown): string {
+function formatRfidAdminError(err) {
   const msg = err instanceof Error ? err.message : 'Gagal mengakses database RFID.';
   if (msg.includes('NOT_FOUND') || msg.includes('does not exist')) {
     return 'Database Firestore di proyek rfid-8a02b belum dibuat. Buka Firebase Console (rfid-8a02b) -> Firestore Database -> Create database.';
   }
-  if (msg.includes('PERMISSION_DENIED') || msg.includes('Could not load the default credentials')) {
-    return 'Server belum punya akses ke proyek rfid-8a02b. Di Vercel isi env RFID_FIREBASE_SERVICE_ACCOUNT_JSON dari proyek rfid-8a02b (Generate new private key) dan Redeploy.';
+  if (msg.includes('Could not load the default credentials')) {
+    return 'Env RFID_FIREBASE_SERVICE_ACCOUNT_JSON belum terbaca di server. Pastikan sudah diisi pada Environment Variables (Production & Preview) lalu lakukan Redeploy.';
+  }
+  if (msg.includes('PERMISSION_DENIED')) {
+    return 'Service account belum memiliki izin Firestore (Cloud Datastore User) di proyek rfid-8a02b, atau env RFID_FIREBASE_SERVICE_ACCOUNT_JSON berasal dari proyek berbeda.';
   }
   return msg;
 }
 
-export async function processRfidAbsensiRequest(
-  req: AbsensiApiRequest
-): Promise<AbsensiApiResponse> {
-  if ((req.method || '').toUpperCase() !== 'POST') {
-    return {
-      statusCode: 405,
-      body: { ok: false, error: 'Method not allowed. Use POST.' },
-    };
-  }
-
-  const parsed = parseRequestBody(req);
-  if (!parsed.data) {
-    return {
-      statusCode: parsed.error?.statusCode ?? 400,
-      body: { ok: false, error: parsed.error?.message ?? 'Body JSON tidak valid.' },
-    };
-  }
-
-  const body = parsed.data;
-  const headerApiKey =
-    typeof req.headers?.['x-device-key'] === 'string'
-      ? req.headers['x-device-key']
-      : '';
-  const apiKey = sanitizeString(body.api_key ?? headerApiKey, 128);
-  const uid = sanitizeCardUid(sanitizeString(body.uid, 64));
-  const nama = sanitizeString(body.nama, 120);
-  const bagian = sanitizeString(body.bagian, 80);
-  const keterangan = sanitizeString(body.keterangan, 120);
-  const jk = sanitizeString(body.jk, 20);
-
-  if (!apiKey) {
-    return {
-      statusCode: 401,
-      body: { ok: false, error: 'api_key wajib diisi.' },
-    };
-  }
-  if (!uid || !nama) {
-    return {
-      statusCode: 400,
-      body: { ok: false, error: 'uid dan nama kartu RFID wajib diisi.' },
-    };
-  }
-
-  let db: Firestore;
+/**
+ * @param {{ method?: string; body?: unknown; rawBody?: string; headers?: Record<string, string | string[] | undefined> }} req
+ * @returns {Promise<{ statusCode: number; body: Record<string, unknown> }>}
+ */
+export async function processRfidAbsensiRequest(req) {
   try {
-    db = getRfidFirestore();
-  } catch (err) {
-    return {
-      statusCode: 500,
-      body: { ok: false, error: formatRfidAdminError(err) },
-    };
-  }
+    if ((req.method || '').toUpperCase() !== 'POST') {
+      return {
+        statusCode: 405,
+        body: { ok: false, error: 'Method not allowed. Use POST.' },
+      };
+    }
 
-  let cfg: LoadedRfidSettings;
-  try {
-    cfg = await readRfidConfigDoc(db);
-  } catch (err) {
-    return {
-      statusCode: 500,
-      body: { ok: false, error: formatRfidAdminError(err) },
-    };
-  }
+    const parsed = parseRequestBody(req);
+    if (!parsed.data) {
+      return {
+        statusCode: parsed.error?.statusCode ?? 400,
+        body: { ok: false, error: parsed.error?.message ?? 'Body JSON tidak valid.' },
+      };
+    }
 
-  const incomingHash = sha256Hex(apiKey);
-  const envKeysRaw = (process.env.RFID_DEVICE_KEY || '').trim();
-  const envKeyHashes = envKeysRaw
-    ? envKeysRaw
-        .split(',')
-        .map((k) => k.trim())
-        .filter((k) => k.length > 0)
-        .map((k) => sha256Hex(k))
-    : [];
-  const firestoreHashes = cfg.deviceKeys
-    .filter((k) => k.active !== false)
-    .map((k) => k.keyHash);
-  const allAuthorizedHashes = [...envKeyHashes, ...firestoreHashes];
+    const body = parsed.data;
+    const headerApiKey =
+      typeof req.headers?.['x-device-key'] === 'string'
+        ? req.headers['x-device-key']
+        : '';
+    const apiKey = sanitizeString(body.api_key ?? headerApiKey, 128);
+    const uid = sanitizeCardUid(sanitizeString(body.uid, 64));
+    const nama = sanitizeString(body.nama, 120);
+    const bagian = sanitizeString(body.bagian, 80);
+    const keterangan = sanitizeString(body.keterangan, 120);
+    const jk = sanitizeString(body.jk, 20);
 
-  const isAuthorized = allAuthorizedHashes.some((hash) =>
-    timingSafeHashMatch(incomingHash, hash)
-  );
-  if (!isAuthorized) {
-    return {
-      statusCode: 401,
-      body: {
-        ok: false,
-        error: 'Device key tidak cocok. Daftarkan Device Key di menu Pimpinan atau env RFID_DEVICE_KEY.',
-      },
-    };
-  }
+    if (!apiKey) {
+      return {
+        statusCode: 401,
+        body: { ok: false, error: 'api_key wajib diisi.' },
+      };
+    }
+    if (!uid || !nama) {
+      return {
+        statusCode: 400,
+        body: { ok: false, error: 'uid dan nama kartu RFID wajib diisi.' },
+      };
+    }
 
-  try {
+    const db = getRfidFirestore();
+    const cfg = await readRfidConfigDoc(db);
+
+    const incomingHash = sha256Hex(apiKey);
+    const envKeysRaw = (process.env.RFID_DEVICE_KEY || '').trim();
+    const envKeyHashes = envKeysRaw
+      ? envKeysRaw
+          .split(',')
+          .map((k) => k.trim())
+          .filter((k) => k.length > 0)
+          .map((k) => sha256Hex(k))
+      : [];
+    const firestoreHashes = cfg.deviceKeys
+      .filter((k) => k.active !== false)
+      .map((k) => k.keyHash);
+    const allAuthorizedHashes = [...envKeyHashes, ...firestoreHashes];
+
+    const isAuthorized = allAuthorizedHashes.some((hash) =>
+      timingSafeHashMatch(incomingHash, hash)
+    );
+    if (!isAuthorized) {
+      return {
+        statusCode: 401,
+        body: {
+          ok: false,
+          error:
+            'Device key tidak cocok. Daftarkan Device Key di menu Pimpinan atau env RFID_DEVICE_KEY.',
+        },
+      };
+    }
+
     const tapResult = await recordRfidTapToFirestore({
       db,
       cfg,
@@ -834,7 +765,7 @@ export async function processRfidAbsensiRequest(
 
     if (!tapResult.ok) {
       return {
-        statusCode: tapResult.statusCode,
+        statusCode: tapResult.statusCode ?? 403,
         body: { ok: false, error: tapResult.error },
       };
     }
@@ -866,12 +797,7 @@ export async function processRfidAbsensiRequest(
   }
 }
 
-async function verifyPimpinanCaller(
-  headers: Record<string, string | string[] | undefined> | undefined
-): Promise<
-  | { ok: true; uid: string; email: string }
-  | { ok: false; statusCode: number; error: string }
-> {
+async function verifyPimpinanCaller(headers) {
   const rawAuth =
     typeof headers?.authorization === 'string'
       ? headers.authorization
@@ -892,7 +818,6 @@ async function verifyPimpinanCaller(
   let email = '';
   try {
     const mainAuthApp = getMainAuthApp();
-    // verifyIdToken(token) without checkRevoked needs no IAM and works on Starter Tier
     const decoded = await getAuth(mainAuthApp).verifyIdToken(idToken);
     if (decoded.email_verified !== true || typeof decoded.email !== 'string') {
       return {
@@ -911,11 +836,10 @@ async function verifyPimpinanCaller(
     };
   }
 
-  // Verify caller's own allowed_accounts document on main project using their own ID token
-  const { projectId, databaseId } = getMainFirebaseInfo();
-  const accountId = toAllowedAccountIdServer(email);
-  const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/allowed_accounts/${encodeURIComponent(accountId)}`;
   try {
+    const { projectId, databaseId } = getMainFirebaseInfo();
+    const accountId = toAllowedAccountIdServer(email);
+    const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/allowed_accounts/${encodeURIComponent(accountId)}`;
     const res = await fetch(restUrl, {
       headers: {
         Authorization: `Bearer ${idToken}`,
@@ -928,15 +852,10 @@ async function verifyPimpinanCaller(
         error: 'Akses khusus akun Pimpinan yang aktif.',
       };
     }
-    const docJson = (await res.json()) as {
-      fields?: Record<
-        string,
-        { stringValue?: string; booleanValue?: boolean } | undefined
-      >;
-    };
-    const isActive = docJson.fields?.active?.booleanValue === true;
-    const roleVal = docJson.fields?.role?.stringValue || '';
-    const docEmail = (docJson.fields?.email?.stringValue || '').toLowerCase();
+    const docJson = await res.json();
+    const isActive = docJson?.fields?.active?.booleanValue === true;
+    const roleVal = docJson?.fields?.role?.stringValue || '';
+    const docEmail = String(docJson?.fields?.email?.stringValue || '').toLowerCase();
     if (!isActive || roleVal !== 'pimpinan' || docEmail !== email) {
       return {
         ok: false,
@@ -955,46 +874,39 @@ async function verifyPimpinanCaller(
   return { ok: true, uid, email };
 }
 
-export async function processRfidManageRequest(
-  req: AbsensiApiRequest
-): Promise<AbsensiApiResponse> {
-  if ((req.method || '').toUpperCase() !== 'POST') {
-    return {
-      statusCode: 405,
-      body: { ok: false, error: 'Method not allowed. Use POST.' },
-    };
-  }
-
-  const caller = await verifyPimpinanCaller(req.headers);
-  if (!caller.ok) {
-    return {
-      statusCode: caller.statusCode,
-      body: { ok: false, error: caller.error },
-    };
-  }
-
-  const parsed = parseRequestBody(req);
-  if (!parsed.data) {
-    return {
-      statusCode: parsed.error?.statusCode ?? 400,
-      body: { ok: false, error: parsed.error?.message ?? 'Body JSON tidak valid.' },
-    };
-  }
-
-  let db: Firestore;
+/**
+ * @param {{ method?: string; body?: unknown; rawBody?: string; headers?: Record<string, string | string[] | undefined> }} req
+ * @returns {Promise<{ statusCode: number; body: Record<string, unknown> }>}
+ */
+export async function processRfidManageRequest(req) {
   try {
-    db = getRfidFirestore();
-  } catch (err) {
-    return {
-      statusCode: 500,
-      body: { ok: false, error: formatRfidAdminError(err) },
-    };
-  }
+    if ((req.method || '').toUpperCase() !== 'POST') {
+      return {
+        statusCode: 405,
+        body: { ok: false, error: 'Method not allowed. Use POST.' },
+      };
+    }
 
-  const body = parsed.data;
-  const action = sanitizeString(body.action, 40);
+    const caller = await verifyPimpinanCaller(req.headers);
+    if (!caller.ok) {
+      return {
+        statusCode: caller.statusCode,
+        body: { ok: false, error: caller.error },
+      };
+    }
 
-  try {
+    const parsed = parseRequestBody(req);
+    if (!parsed.data) {
+      return {
+        statusCode: parsed.error?.statusCode ?? 400,
+        body: { ok: false, error: parsed.error?.message ?? 'Body JSON tidak valid.' },
+      };
+    }
+
+    const db = getRfidFirestore();
+    const body = parsed.data;
+    const action = sanitizeString(body.action, 40);
+
     if (action === 'loadAll') {
       const monthKey = /^\d{4}-\d{2}$/.test(String(body.monthKey || ''))
         ? String(body.monthKey)
@@ -1024,7 +936,10 @@ export async function processRfidManageRequest(
             monthKey: typeof data.monthKey === 'string' ? data.monthKey : monthKey,
             timeWIB: typeof data.timeWIB === 'string' ? data.timeWIB : '00:00:00',
             timestampMs: typeof data.timestampMs === 'number' ? data.timestampMs : 0,
-            shift: data.shift === 'Pagi' || data.shift === 'Siang' || data.shift === 'Malam' ? data.shift : 'Non',
+            shift:
+              data.shift === 'Pagi' || data.shift === 'Siang' || data.shift === 'Malam'
+                ? data.shift
+                : 'Non',
             tapType: data.tapType === 'PULANG' ? 'PULANG' : 'MASUK',
             status:
               data.status === 'TERLAMBAT' || data.status === 'VIP' || data.status === 'PULANG'
@@ -1035,7 +950,10 @@ export async function processRfidManageRequest(
             ...(typeof data.employeeId === 'string' && data.employeeId
               ? { employeeId: data.employeeId }
               : {}),
-            source: typeof data.source === 'string' && data.source ? data.source : 'esp8266_rfid',
+            source:
+              typeof data.source === 'string' && data.source
+                ? data.source
+                : 'esp8266_rfid',
           };
         })
         .sort((a, b) => b.timestampMs - a.timestampMs);
@@ -1094,24 +1012,20 @@ export async function processRfidManageRequest(
     }
 
     if (action === 'saveConfig') {
-      const rawCfg = (body.config ?? {}) as Record<string, unknown>;
-      const sc = (rawCfg.shiftConfig ?? {}) as Partial<RfidShiftCutoffConfig>;
+      const rawCfg = body.config ?? {};
+      const sc = rawCfg.shiftConfig ?? {};
       const rawKeys = Array.isArray(rawCfg.deviceKeys) ? rawCfg.deviceKeys : [];
-      const rawFonnte = (rawCfg.fonnteConfig ?? {}) as {
-        enabled?: unknown;
-        target?: unknown;
-        token?: unknown;
-      };
+      const rawFonnte = rawCfg.fonnteConfig ?? {};
 
       const cleanKeys = rawKeys
         .slice(0, 20)
         .filter(
-          (k): k is Record<string, unknown> =>
+          (k) =>
             Boolean(k) &&
             typeof k === 'object' &&
-            typeof (k as { id?: unknown }).id === 'string' &&
-            typeof (k as { keyHash?: unknown }).keyHash === 'string' &&
-            (k as { keyHash: string }).keyHash.length === 64
+            typeof k.id === 'string' &&
+            typeof k.keyHash === 'string' &&
+            k.keyHash.length === 64
         )
         .map((k) => ({
           id: String(k.id).slice(0, 64),
@@ -1133,7 +1047,7 @@ export async function processRfidManageRequest(
       const ref = db.collection('pimpinan_rfid_config').doc('settings');
       const existingSnap = await ref.get();
 
-      const payload: Record<string, unknown> = {
+      const payload = {
         id: 'settings',
         shiftConfig: {
           pagiStartHour:
@@ -1186,10 +1100,13 @@ export async function processRfidManageRequest(
     }
 
     if (action === 'upsertCard') {
-      const rawCard = (body.card ?? {}) as Record<string, unknown>;
+      const rawCard = body.card ?? {};
       const cleanUid = sanitizeCardUid(String(rawCard.uid || ''));
       if (!cleanUid) {
-        return { statusCode: 400, body: { ok: false, error: 'UID kartu RFID tidak valid.' } };
+        return {
+          statusCode: 400,
+          body: { ok: false, error: 'UID kartu RFID tidak valid.' },
+        };
       }
       const ref = db.collection('pimpinan_rfid_cards').doc(cleanUid);
       const existingSnap = await ref.get();
@@ -1240,7 +1157,10 @@ export async function processRfidManageRequest(
     if (action === 'deleteCard') {
       const cleanUid = sanitizeCardUid(String(body.uid || ''));
       if (!cleanUid) {
-        return { statusCode: 400, body: { ok: false, error: 'UID kartu tidak valid.' } };
+        return {
+          statusCode: 400,
+          body: { ok: false, error: 'UID kartu tidak valid.' },
+        };
       }
       await db.collection('pimpinan_rfid_cards').doc(cleanUid).delete();
       return { statusCode: 200, body: { ok: true } };
@@ -1249,7 +1169,10 @@ export async function processRfidManageRequest(
     if (action === 'deleteLog') {
       const logId = sanitizeString(body.logId, 128);
       if (!logId || !/^[a-zA-Z0-9_-]+$/.test(logId)) {
-        return { statusCode: 400, body: { ok: false, error: 'ID log tidak valid.' } };
+        return {
+          statusCode: 400,
+          body: { ok: false, error: 'ID log tidak valid.' },
+        };
       }
       await db.collection('pimpinan_rfid_logs').doc(logId).delete();
       return { statusCode: 200, body: { ok: true } };
@@ -1276,7 +1199,7 @@ export async function processRfidManageRequest(
 
       if (!tapResult.ok) {
         return {
-          statusCode: tapResult.statusCode,
+          statusCode: tapResult.statusCode ?? 403,
           body: { ok: false, error: tapResult.error },
         };
       }
