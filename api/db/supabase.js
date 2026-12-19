@@ -1,23 +1,17 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { processRfidManageRequest } from '../../server/absensiHandler.mjs';
-
-interface VercelLikeRequest extends IncomingMessage {
-  body?: unknown;
-}
-
-interface VercelLikeResponse extends ServerResponse {
-  status?: (code: number) => VercelLikeResponse;
-  json?: (payload: unknown) => void;
-}
-
-async function readRawRequestBody(req: IncomingMessage): Promise<string> {
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {Promise<string>}
+ */
+async function readRawRequestBody(req) {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    /** @type {Buffer[]} */
+    const chunks = [];
     let totalBytes = 0;
-    req.on('data', (chunk: Buffer | string) => {
+    const maxBytes = 2 * 1024 * 1024; // 2 MB limit for monthly JSON payloads
+    req.on('data', (chunk) => {
       const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       totalBytes += buf.length;
-      if (totalBytes > 16384) {
+      if (totalBytes > maxBytes) {
         reject(new Error('Payload too large'));
         return;
       }
@@ -28,12 +22,13 @@ async function readRawRequestBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-function sendJsonResponse(
-  res: VercelLikeResponse,
-  statusCode: number,
-  body: Record<string, unknown>
-): void {
-  if (typeof res.status === 'function') {
+/**
+ * @param {any} res
+ * @param {number} statusCode
+ * @param {Record<string, unknown>} body
+ */
+function sendJsonResponse(res, statusCode, body) {
+  if (typeof res?.status === 'function') {
     const statusTarget = res.status(statusCode);
     if (typeof statusTarget?.json === 'function') {
       statusTarget.json(body);
@@ -42,25 +37,28 @@ function sendJsonResponse(
   }
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 }
 
-export default async function handler(
-  req: VercelLikeRequest,
-  res: VercelLikeResponse
-): Promise<void> {
+/**
+ * @param {any} req
+ * @param {any} res
+ */
+export default async function handler(req, res) {
   try {
-    let rawBody: string | undefined;
+    let rawBody;
     if (req.body === undefined && req.method === 'POST') {
       try {
         rawBody = await readRawRequestBody(req);
       } catch {
-        sendJsonResponse(res, 413, { ok: false, error: 'Payload terlalu besar.' });
+        sendJsonResponse(res, 413, { ok: false, error: 'Ukuran data melebihi batas (2 MB).' });
         return;
       }
     }
 
-    const result = await processRfidManageRequest({
+    const { processSupabaseDbRequest } = await import('../_lib/supabaseHandler.mjs');
+    const result = await processSupabaseDbRequest({
       method: req.method,
       body: req.body,
       rawBody,

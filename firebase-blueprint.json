@@ -24,7 +24,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["user", "admin", "pimpinan", "kasir"],
+          "enum": ["user", "admin", "pimpinan", "kasir", "karyawan"],
           "description": "Access control role."
         },
         "createdAt": {
@@ -167,7 +167,7 @@
         },
         "role": {
           "type": "string",
-          "enum": ["user", "admin", "pimpinan", "kasir"],
+          "enum": ["user", "admin", "pimpinan", "kasir", "karyawan"],
           "description": "Access control role granted to this account."
         },
         "active": {
@@ -290,7 +290,7 @@
         },
         "updatedByRole": {
           "type": "string",
-          "enum": ["user", "admin", "pimpinan", "kasir"],
+          "enum": ["user", "admin", "pimpinan", "kasir", "karyawan"],
           "description": "Role of the user that last wrote this month."
         },
         "sheets": {
@@ -395,6 +395,110 @@
         "id", "shiftConfig", "deviceKeys",
         "updatedByUid", "updatedByEmail", "createdAt", "updatedAt"
       ]
+    },
+    "MonitoringPeralatanMonth": {
+      "title": "MonitoringPeralatanMonth",
+      "description": "Monthly equipment monitoring sheet with Shift 1 and Shift 2 daily usable counts and monthly asset reconciliation.",
+      "type": "object",
+      "properties": {
+        "monthKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Month identifier in YYYY-MM format."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the user who last saved this document."
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email of the user who last saved this document."
+        },
+        "updatedByRole": {
+          "type": "string",
+          "enum": ["user", "admin", "pimpinan", "kasir", "karyawan"],
+          "description": "Role of the user who last saved this document."
+        },
+        "daily": {
+          "type": "object",
+          "description": "Daily usable equipment counts keyed by day number (1-31), split into shift1 and shift2."
+        },
+        "monthly": {
+          "type": "object",
+          "description": "Monthly opening stock, closing stock, and damage notes keyed by item ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "monthKey", "updatedByUid", "updatedByEmail", "updatedByRole",
+        "daily", "monthly", "createdAt", "updatedAt"
+      ]
+    },
+    "MonitoringKebersihanMonth": {
+      "title": "MonitoringKebersihanMonth",
+      "description": "Monthly housekeeping and cleanliness checklist across all 9 restaurant areas with Shift 1 and Shift 2 tracking.",
+      "type": "object",
+      "properties": {
+        "monthKey": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}$",
+          "minLength": 7,
+          "maxLength": 7,
+          "description": "Month identifier in YYYY-MM format."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "UID of the user who last saved this document."
+        },
+        "updatedByEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email of the user who last saved this document."
+        },
+        "updatedByRole": {
+          "type": "string",
+          "enum": ["user", "admin", "pimpinan", "kasir", "karyawan"],
+          "description": "Role of the user who last saved this document."
+        },
+        "areas": {
+          "type": "object",
+          "description": "Checklist states keyed by area ID and day number (1-31), storing Shift 1 and Shift 2 checked task IDs, supervisor sign-off, and notes."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "monthKey", "updatedByUid", "updatedByEmail", "updatedByRole",
+        "areas", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -437,6 +541,14 @@
     "/pimpinan_rfid_config/{configId}": {
       "schema": { "$ref": "#/entities/PimpinanRfidConfig" },
       "description": "Shift cutoff settings and hashed device keys for ESP8266 RFID terminal, restricted to role 'pimpinan'."
+    },
+    "/monitoring_peralatan/{monthId}": {
+      "schema": { "$ref": "#/entities/MonitoringPeralatanMonth" },
+      "description": "Shared monthly equipment monitoring with Shift 1 and Shift 2 counts accessible to karyawan, operator, pimpinan, and admin."
+    },
+    "/monitoring_kebersihan/{monthId}": {
+      "schema": { "$ref": "#/entities/MonitoringKebersihanMonth" },
+      "description": "Shared monthly housekeeping checklist across 9 areas with Shift 1 and Shift 2 tracking accessible to karyawan, operator, pimpinan, and admin."
     }
   }
 }

@@ -59,6 +59,7 @@ import {
   restSetDoc,
   restUpdateDoc,
 } from './firestoreRest';
+import { callSupabaseDb, isSupabasePhaseActive } from './supabaseDb';
 import {
   AccessRole,
   DailyShoppingSheet,
@@ -69,6 +70,10 @@ import {
   KaryawanAndRusakStore,
   MatangSambalMonthData,
   MatangSambalStore,
+  MonitoringKebersihanMonthData,
+  MonitoringKebersihanStore,
+  MonitoringPeralatanMonthData,
+  MonitoringPeralatanStore,
   MonthlyStockStore,
   NaskotPackage,
   PimpinanPayrollMonthData,
@@ -132,6 +137,7 @@ export function normalizeAccessRole(raw: unknown): AccessRole {
   if (raw === 'admin') return 'admin';
   if (raw === 'pimpinan') return 'pimpinan';
   if (raw === 'kasir') return 'kasir';
+  if (raw === 'karyawan') return 'karyawan';
   return 'user';
 }
 
@@ -256,6 +262,21 @@ export async function checkAccountAccess(
     };
   }
 
+  if (await isSupabasePhaseActive(1)) {
+    const res = await callSupabaseDb<{
+      allowed: boolean;
+      role: AccessRole;
+      isBootstrappedAdmin: boolean;
+      email: string;
+    }>('check_account_access', {}, user);
+    return {
+      allowed: Boolean(res?.allowed),
+      role: normalizeAccessRole(res?.role),
+      isBootstrappedAdmin: Boolean(res?.isBootstrappedAdmin),
+      email: typeof res?.email === 'string' ? res.email : email,
+    };
+  }
+
   const accountId = toAllowedAccountId(email);
   if (!accountId) {
     return {
@@ -304,6 +325,30 @@ export async function checkAccountAccess(
 export async function listAllowedAccounts(
   adminEmail: string
 ): Promise<AllowedAccountRecord[]> {
+  if (await isSupabasePhaseActive(1)) {
+    const rows = await callSupabaseDb<Array<Record<string, unknown>>>(
+      'list_allowed_accounts'
+    );
+    const list: AllowedAccountRecord[] = (Array.isArray(rows) ? rows : []).map((r) => {
+      const createdRaw = typeof r.created_at === 'string' ? Date.parse(r.created_at) : 0;
+      return {
+        id: typeof r.id === 'string' ? r.id : '',
+        email: typeof r.email === 'string' ? r.email : '',
+        label: typeof r.label === 'string' ? r.label : '',
+        role: normalizeAccessRole(r.role),
+        active: r.active === true,
+        addedBy: typeof r.added_by === 'string' ? r.added_by : '',
+        createdAtMs: Number.isFinite(createdRaw) ? createdRaw : 0,
+      };
+    });
+    list.sort((a, b) => {
+      if (a.email === BOOTSTRAPPED_ADMIN_EMAIL) return -1;
+      if (b.email === BOOTSTRAPPED_ADMIN_EMAIL) return 1;
+      return a.email.localeCompare(b.email);
+    });
+    return list;
+  }
+
   const path = 'allowed_accounts';
   let docsList: Array<{ id: string; data: () => Record<string, unknown> }>;
   try {
@@ -404,6 +449,16 @@ export async function upsertAllowedAccount(params: {
   const targetActive =
     cleanEmail === BOOTSTRAPPED_ADMIN_EMAIL ? true : params.active;
 
+  if (await isSupabasePhaseActive(1)) {
+    await callSupabaseDb('upsert_allowed_account', {
+      email: cleanEmail,
+      label: cleanLabel,
+      role: targetRole,
+      active: targetActive,
+    });
+    return;
+  }
+
   let existingSnap: RestDocSnapshot;
   try {
     existingSnap = await withSdkOrRest(
@@ -461,6 +516,10 @@ export async function upsertAllowedAccount(params: {
 export async function removeAllowedAccount(accountId: string): Promise<void> {
   if (!accountId || accountId === toAllowedAccountId(BOOTSTRAPPED_ADMIN_EMAIL)) {
     throw new Error('Akun admin utama tidak dapat dihapus.');
+  }
+  if (await isSupabasePhaseActive(1)) {
+    await callSupabaseDb('remove_allowed_account', { accountId });
+    return;
   }
   const path = `allowed_accounts/${accountId}`;
   try {
@@ -543,6 +602,15 @@ export async function ensureUserProfile(
     .trim()
     .slice(0, 120);
 
+  if (await isSupabasePhaseActive(1)) {
+    await callSupabaseDb(
+      'ensure_user_profile',
+      { displayName: fallbackDisplayName },
+      user
+    );
+    return;
+  }
+
   let snap: RestDocSnapshot;
   try {
     snap = await withSdkOrRest(
@@ -563,7 +631,9 @@ export async function ensureUserProfile(
         ? 'pimpinan'
         : roleOverride === 'kasir'
           ? 'kasir'
-          : 'user';
+          : roleOverride === 'karyawan'
+            ? 'karyawan'
+            : 'user';
 
   if (!snap.exists()) {
     const profilePayload = {
@@ -1015,6 +1085,127 @@ export async function loadOrSeedWorkspace(
   roleOverride?: AccessRole
 ): Promise<LoadedWorkspaceState> {
   const uid = user.uid;
+
+  if (await isSupabasePhaseActive(2)) {
+    const [, monthRowsRaw, configRowsRaw, sharedRowsRaw] = await Promise.all([
+      ensureUserProfile(user, roleOverride),
+      callSupabaseDb<Array<Record<string, unknown>>>('load_workspace_months', {}, user),
+      callSupabaseDb<Array<Record<string, unknown>>>('load_workspace_configs', {}, user),
+      callSupabaseDb<Array<Record<string, unknown>>>('load_shared_belanja', {}, user).catch(
+        () => [] as Array<Record<string, unknown>>
+      ),
+    ]);
+
+    const sharedCompactSheets: CompactDailySheet[] = [];
+    for (const sd of Array.isArray(sharedRowsRaw) ? sharedRowsRaw : []) {
+      const smk = typeof sd.month_key === 'string' ? sd.month_key : '';
+      if (/^\d{4}-\d{2}$/.test(smk)) existingSharedBelanjaDocs.add(smk);
+      if (Array.isArray(sd.sheets)) {
+        for (const cs of sd.sheets as CompactDailySheet[]) {
+          sharedCompactSheets.push(cs);
+        }
+      }
+    }
+
+    const monthRows = Array.isArray(monthRowsRaw) ? monthRowsRaw : [];
+    const configRows = Array.isArray(configRowsRaw) ? configRowsRaw : [];
+    const existingMonthDocs = new Set<string>();
+    const existingConfigDocs = new Set<string>();
+
+    const allSheets: DailyShoppingSheet[] = [];
+    const monthlyStockStore: MonthlyStockStore = {};
+    const matangSambalStore: MatangSambalStore = {};
+    const karyawanRusakStore: KaryawanAndRusakStore = {};
+    const monitoringStokStore: StockMonitoringStore = {};
+
+    if (monthRows.length === 0 && !configRows.some((c) => c.config_type === 'sync_meta')) {
+      const seededSheets = mergeSharedBelanjaIntoSheets(
+        getImportedSheets(),
+        sharedCompactSheets
+      );
+      return {
+        sheets: seededSheets,
+        monthlyStockStore: getImportedMonthlyStockStore(),
+        matangSambalStore: getImportedMatangSambalStore(),
+        karyawanRusakStore: getImportedKaryawanRusakStore(),
+        monitoringStokStore: getImportedMonitoringStokStore(),
+        daftarHargaItems: createInitialDaftarHarga(),
+        hppSayuranRecipes: createInitialHppSayuranRecipes(),
+        hppSambalData: createInitialHppSambalData(),
+        hppLaukData: createInitialHppLaukData(),
+        hppNaskotPackages: createInitialHppNaskotPackages(),
+        existingMonthDocs,
+        existingConfigDocs,
+      };
+    }
+
+    for (const row of monthRows) {
+      const mk = typeof row.month_key === 'string' ? row.month_key : '';
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      existingMonthDocs.add(mk);
+      if (Array.isArray(row.sheets)) {
+        for (const cs of row.sheets as CompactDailySheet[]) {
+          allSheets.push(expandCompactSheet(cs));
+        }
+      }
+      if (row.monthly_stock && typeof row.monthly_stock === 'object') {
+        monthlyStockStore[mk] = row.monthly_stock as MonthlyStockStore[string];
+      }
+      if (row.matang_sambal && typeof row.matang_sambal === 'object') {
+        matangSambalStore[mk] = row.matang_sambal as MatangSambalMonthData;
+      }
+      if (row.karyawan_rusak && typeof row.karyawan_rusak === 'object') {
+        karyawanRusakStore[mk] = row.karyawan_rusak as KaryawanAndRusakMonthData;
+      }
+      if (row.monitoring_stok && typeof row.monitoring_stok === 'object') {
+        monitoringStokStore[mk] = row.monitoring_stok as StockMonitoringMonthData;
+      }
+    }
+
+    allSheets.sort((a, b) => b.dateISO.localeCompare(a.dateISO));
+    const baseSheets = allSheets.length > 0 ? allSheets : getImportedSheets();
+    const mergedSheets = mergeSharedBelanjaIntoSheets(baseSheets, sharedCompactSheets);
+
+    let daftarHargaItems = createInitialDaftarHarga();
+    let hppSayuranRecipes = createInitialHppSayuranRecipes();
+    let hppSambalData = createInitialHppSambalData();
+    let hppLaukData = createInitialHppLaukData();
+    let hppNaskotPackages = createInitialHppNaskotPackages();
+
+    for (const cfg of configRows) {
+      const cfgType = typeof cfg.config_type === 'string' ? cfg.config_type : '';
+      const payload = cfg.data as Record<string, unknown> | undefined;
+      if (cfgType) existingConfigDocs.add(cfgType);
+      if (!payload) continue;
+      if (cfgType === 'daftar_harga' && Array.isArray(payload.items)) {
+        daftarHargaItems = payload.items as PriceListItem[];
+      } else if (cfgType === 'hpp_sayuran' && Array.isArray(payload.recipes)) {
+        hppSayuranRecipes = hydrateHppSayuranRecipes(payload.recipes as HppRecipe[]);
+      } else if (cfgType === 'hpp_sambal' && payload.payload) {
+        hppSambalData = payload.payload as HppSambalData;
+      } else if (cfgType === 'hpp_lauk' && payload.payload) {
+        hppLaukData = payload.payload as HppLaukData;
+      } else if (cfgType === 'hpp_naskot' && Array.isArray(payload.packages)) {
+        hppNaskotPackages = hydrateHppNaskotPackages(payload.packages as NaskotPackage[]);
+      }
+    }
+
+    return {
+      sheets: mergedSheets,
+      monthlyStockStore,
+      matangSambalStore,
+      karyawanRusakStore,
+      monitoringStokStore,
+      daftarHargaItems,
+      hppSayuranRecipes,
+      hppSambalData,
+      hppLaukData,
+      hppNaskotPackages,
+      existingMonthDocs,
+      existingConfigDocs,
+    };
+  }
+
   const userParent = `users/${uid}`;
   const monthsPath = `users/${uid}/months`;
   const configsPath = `users/${uid}/configs`;
@@ -1331,6 +1522,32 @@ export async function loadKasirWorkspace(user: User): Promise<{
   sheets: DailyShoppingSheet[];
   existingSharedDocs: Set<string>;
 }> {
+  if (await isSupabasePhaseActive(2)) {
+    const [, rowsRaw] = await Promise.all([
+      ensureUserProfile(user, 'kasir'),
+      callSupabaseDb<Array<Record<string, unknown>>>('load_shared_belanja', {}, user),
+    ]);
+    const existingSharedDocs = new Set<string>();
+    const allSheets: DailyShoppingSheet[] = [];
+    for (const row of Array.isArray(rowsRaw) ? rowsRaw : []) {
+      const mk = typeof row.month_key === 'string' ? row.month_key : '';
+      if (/^\d{4}-\d{2}$/.test(mk)) {
+        existingSharedDocs.add(mk);
+        existingSharedBelanjaDocs.add(mk);
+      }
+      if (Array.isArray(row.sheets)) {
+        for (const cs of row.sheets as CompactDailySheet[]) {
+          allSheets.push(expandCompactSheet(cs));
+        }
+      }
+    }
+    allSheets.sort((a, b) => b.dateISO.localeCompare(a.dateISO));
+    return {
+      sheets: allSheets.length > 0 ? allSheets : getImportedSheets(),
+      existingSharedDocs,
+    };
+  }
+
   const path = 'shared_belanja';
   const fetchShared = async () => {
     try {
@@ -1390,6 +1607,23 @@ export async function saveSharedBelanjaMonthToFirestore(
   sourceOwnerUid?: string
 ): Promise<void> {
   if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+  if (await isSupabasePhaseActive(2)) {
+    const compactSheets = stripUndefinedDeep(
+      buildCompactMonthSheets(monthKey, sheets)
+    );
+    await callSupabaseDb(
+      'save_shared_belanja',
+      {
+        monthKey,
+        sheets: compactSheets,
+        ...(sourceOwnerUid ? { sourceOwnerUid } : {}),
+      },
+      user
+    );
+    existingSharedDocs.add(monthKey);
+    existingSharedBelanjaDocs.add(monthKey);
+    return;
+  }
   const docPath = `shared_belanja/${monthKey}`;
   const ref = doc(db, 'shared_belanja', monthKey);
   const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 254);
@@ -1574,6 +1808,38 @@ export async function saveMonthToFirestore(
   actorRole: AccessRole = 'user'
 ): Promise<void> {
   if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+  if (await isSupabasePhaseActive(2)) {
+    const payload = buildMonthPayloadFromState(
+      uid,
+      monthKey,
+      sheets,
+      monthlyStockStore,
+      matangSambalStore,
+      karyawanRusakStore,
+      monitoringStokStore
+    );
+    await callSupabaseDb('save_workspace_month', {
+      monthKey,
+      sheets: payload.sheets,
+      monthlyStock: payload.monthlyStock,
+      matangSambal: payload.matangSambal,
+      karyawanRusak: payload.karyawanRusak,
+      monitoringStok: payload.monitoringStok,
+    });
+    existingMonthDocs.add(monthKey);
+    const activeUser = auth.currentUser;
+    if (activeUser && activeUser.uid === uid && actorRole !== 'kasir') {
+      await saveSharedBelanjaMonthToFirestore(
+        activeUser,
+        actorRole,
+        monthKey,
+        sheets,
+        existingSharedBelanjaDocs,
+        uid
+      );
+    }
+    return;
+  }
   const monthPath = `users/${uid}/months/${monthKey}`;
   const ref = doc(db, 'users', uid, 'months', monthKey);
   const payload = buildMonthPayloadFromState(
@@ -1674,6 +1940,15 @@ export async function saveConfigToFirestore(
   const ref = doc(db, 'users', uid, 'configs', configId);
   const cleanData = stripUndefinedDeep(data);
 
+  if (await isSupabasePhaseActive(2)) {
+    await callSupabaseDb('save_workspace_config', {
+      configType: configId,
+      payload: cleanData,
+    });
+    existingConfigDocs.add(configId);
+    return;
+  }
+
   let wasUpdateAttempt = false;
 
   if (existingConfigDocs.has(configId)) {
@@ -1739,6 +2014,57 @@ export async function loadOrSeedPimpinanPayrollStore(user: User): Promise<{
   store: PimpinanPayrollStore;
   existingDocs: Set<string>;
 }> {
+  if (await isSupabasePhaseActive(3)) {
+    const rowsRaw = await callSupabaseDb<Array<Record<string, unknown>>>(
+      'load_pimpinan_payroll',
+      {},
+      user
+    );
+    const store: PimpinanPayrollStore = {};
+    const existingDocs = new Set<string>();
+    for (const data of Array.isArray(rowsRaw) ? rowsRaw : []) {
+      const mk = typeof data.month_key === 'string' ? data.month_key : '';
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      existingDocs.add(mk);
+      store[mk] = {
+        monthKey: mk,
+        employees: Array.isArray(data.employees)
+          ? (data.employees as PimpinanPayrollMonthData['employees'])
+          : [],
+        slipMeta: (data.slip_meta as PimpinanPayrollMonthData['slipMeta']) ?? {
+          cabang: 'CABANG BANDUNG',
+          gajiBulanLabel: mk,
+          tanggalCetak: 'Bandung, 1 Desember 2026',
+          jabatanPenandatangan: 'Bendahara',
+          namaPenandatangan: 'Aulia',
+        },
+        jurnalSettings:
+          (data.jurnal_settings as PimpinanPayrollMonthData['jurnalSettings']) ?? {
+            holdingJamkes: 50000,
+            omsetLabel: 'Asumsi Omset',
+            asumsiOmset: 0,
+            rataRataHari: 30,
+          },
+        absensi: (data.absensi as PimpinanPayrollMonthData['absensi']) ?? {
+          periodLabel: mk,
+          daysInMonth: 30,
+          startWeekdayIdx: 0,
+          grid: {},
+          lemburRows: [],
+          izinSakitRows: [],
+        },
+      };
+    }
+    const seeded = createInitialPimpinanPayrollStore();
+    for (const monthData of Object.values(seeded)) {
+      if (!existingDocs.has(monthData.monthKey)) {
+        await savePimpinanPayrollMonthToFirestore(user, monthData, existingDocs);
+        store[monthData.monthKey] = monthData;
+      }
+    }
+    return { store, existingDocs };
+  }
+
   const path = 'pimpinan_payroll';
   let docsList: Array<{ id: string; data: () => Record<string, unknown> }>;
   try {
@@ -1827,6 +2153,18 @@ export async function savePimpinanPayrollMonthToFirestore(
   existingDocs: Set<string>
 ): Promise<void> {
   if (!/^\d{4}-\d{2}$/.test(monthData.monthKey)) return;
+  if (await isSupabasePhaseActive(3)) {
+    const clean = stripUndefinedDeep({
+      monthKey: monthData.monthKey,
+      employees: monthData.employees.slice(0, 100),
+      slipMeta: monthData.slipMeta,
+      jurnalSettings: monthData.jurnalSettings,
+      absensi: monthData.absensi,
+    });
+    await callSupabaseDb('save_pimpinan_payroll', clean, user);
+    existingDocs.add(monthData.monthKey);
+    return;
+  }
   const docPath = `pimpinan_payroll/${monthData.monthKey}`;
   const ref = doc(db, 'pimpinan_payroll', monthData.monthKey);
   const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 254);
@@ -1933,6 +2271,33 @@ export async function loadPimpinanRfidLogsByMonth(
   user: User,
   monthKey: string
 ): Promise<PimpinanRfidLog[]> {
+  if (await isSupabasePhaseActive(3)) {
+    const rowsRaw = await callSupabaseDb<Array<Record<string, unknown>>>(
+      'load_rfid_logs',
+      { monthKey },
+      user
+    );
+    return (Array.isArray(rowsRaw) ? rowsRaw : []).map((d) => ({
+      id: typeof d.id === 'string' ? d.id : '',
+      uid: typeof d.uid === 'string' ? d.uid : '',
+      nama: typeof d.nama === 'string' ? d.nama : '-',
+      bagian: typeof d.bagian === 'string' ? d.bagian : '',
+      keterangan: typeof d.keterangan === 'string' ? d.keterangan : '',
+      jk: typeof d.jk === 'string' ? d.jk : '',
+      dateISO: typeof d.date_iso === 'string' ? d.date_iso : '',
+      monthKey: typeof d.month_key === 'string' ? d.month_key : monthKey,
+      timeWIB: typeof d.time_wib === 'string' ? d.time_wib : '00:00:00',
+      timestampMs: typeof d.timestamp_ms === 'number' ? d.timestamp_ms : Number(d.timestamp_ms || 0),
+      shift: normalizeRfidShiftName(d.shift),
+      tapType: normalizeRfidTapType(d.tap_type),
+      status: normalizeRfidTapStatus(d.status),
+      lateMinutes: typeof d.late_minutes === 'number' ? d.late_minutes : 0,
+      isVip: Boolean(d.is_vip),
+      employeeId: typeof d.employee_id === 'string' && d.employee_id ? d.employee_id : undefined,
+      source: typeof d.source === 'string' && d.source ? d.source : 'esp8266_rfid',
+    }));
+  }
+
   const path = 'pimpinan_rfid_logs';
   let docsList: Array<{ id: string; data: () => Record<string, unknown> }>;
   try {
@@ -1999,6 +2364,36 @@ export async function loadPimpinanRfidLogsByMonth(
 export async function loadPimpinanRfidCards(
   user: User
 ): Promise<PimpinanRfidCard[]> {
+  if (await isSupabasePhaseActive(3)) {
+    const rowsRaw = await callSupabaseDb<Array<Record<string, unknown>>>(
+      'load_rfid_cards',
+      {},
+      user
+    );
+    return (Array.isArray(rowsRaw) ? rowsRaw : []).map((d) => {
+      const rawShift = d.shift_override;
+      const shiftOverride: PimpinanRfidCard['shiftOverride'] =
+        rawShift === 'Pagi' || rawShift === 'Siang' || rawShift === 'Malam'
+          ? rawShift
+          : 'AUTO';
+      return {
+        uid: typeof d.uid === 'string' ? d.uid : '',
+        nama: typeof d.nama === 'string' ? d.nama : '-',
+        bagian: typeof d.bagian === 'string' ? d.bagian : '',
+        keterangan: typeof d.keterangan === 'string' ? d.keterangan : '',
+        jk: typeof d.jk === 'string' ? d.jk : '',
+        isVip: Boolean(d.is_vip),
+        active: d.active !== false,
+        shiftOverride,
+        employeeId: typeof d.employee_id === 'string' && d.employee_id ? d.employee_id : undefined,
+        lastTapDateISO: typeof d.last_tap_date_iso === 'string' ? d.last_tap_date_iso : undefined,
+        lastTapTimeWIB: typeof d.last_tap_time_wib === 'string' ? d.last_tap_time_wib : undefined,
+        lastTapStatus: typeof d.last_tap_status === 'string' ? normalizeRfidTapStatus(d.last_tap_status) : undefined,
+        totalTaps: typeof d.total_taps === 'number' ? d.total_taps : 0,
+      };
+    });
+  }
+
   const path = 'pimpinan_rfid_cards';
   let docsList: Array<{ id: string; data: () => Record<string, unknown> }>;
   try {
@@ -2063,6 +2458,56 @@ export async function loadPimpinanRfidConfig(user: User): Promise<{
   config: PimpinanRfidConfig;
   exists: boolean;
 }> {
+  if (await isSupabasePhaseActive(3)) {
+    const row = await callSupabaseDb<Record<string, unknown> | null>(
+      'load_rfid_config',
+      {},
+      user
+    );
+    if (!row) {
+      return {
+        exists: false,
+        config: {
+          id: 'settings',
+          shiftConfig: { ...DEFAULT_RFID_SHIFT_CUTOFF },
+          deviceKeys: [],
+          fonnteConfig: { enabled: true, target: '', token: '' },
+          updatedByUid: user.uid,
+          updatedByEmail: (user.email || '').toLowerCase(),
+        },
+      };
+    }
+    const rawShift = (row.shift_config ?? {}) as Partial<PimpinanRfidShiftCutoff>;
+    const rawKeys = Array.isArray(row.device_keys)
+      ? (row.device_keys as PimpinanRfidDeviceKeyEntry[])
+      : [];
+    const rawFonnte = (row.fonnte_config ?? {}) as {
+      enabled?: unknown;
+      target?: unknown;
+      token?: unknown;
+    };
+    return {
+      exists: true,
+      config: {
+        id: 'settings',
+        shiftConfig: {
+          ...DEFAULT_RFID_SHIFT_CUTOFF,
+          ...rawShift,
+        },
+        deviceKeys: rawKeys.filter(
+          (k) => Boolean(k) && typeof k.id === 'string' && typeof k.keyHash === 'string' && k.keyHash.length === 64
+        ),
+        fonnteConfig: {
+          enabled: typeof rawFonnte.enabled === 'boolean' ? rawFonnte.enabled : true,
+          target: typeof rawFonnte.target === 'string' ? rawFonnte.target : '',
+          token: typeof rawFonnte.token === 'string' ? rawFonnte.token : '',
+        },
+        updatedByUid: typeof row.updated_by_uid === 'string' ? row.updated_by_uid : user.uid,
+        updatedByEmail: typeof row.updated_by_email === 'string' ? row.updated_by_email : (user.email || '').toLowerCase(),
+      },
+    };
+  }
+
   const path = 'pimpinan_rfid_config/settings';
   const ref = doc(db, 'pimpinan_rfid_config', 'settings');
   let snap: RestDocSnapshot;
@@ -2198,6 +2643,19 @@ export async function savePimpinanRfidConfigToFirestore(
     updatedByEmail: safeEmail,
   });
 
+  if (await isSupabasePhaseActive(3)) {
+    await callSupabaseDb(
+      'save_rfid_config',
+      {
+        shiftConfig: config.shiftConfig,
+        deviceKeys: cleanDeviceKeys,
+        fonnteConfig: updatePayload.fonnteConfig,
+      },
+      user
+    );
+    return;
+  }
+
   let docExists = existsHint;
   if (!docExists) {
     try {
@@ -2293,6 +2751,11 @@ export async function upsertPimpinanRfidCardToFirestore(
     lastTapStatus: card.lastTapStatus,
   };
 
+  if (await isSupabasePhaseActive(3)) {
+    await callSupabaseDb('upsert_rfid_card', cleanCard as unknown as Record<string, unknown>, user);
+    return cleanCard;
+  }
+
   if (existingSnap?.exists()) {
     const updatePayload = stripUndefinedDeep({
       nama: cleanCard.nama,
@@ -2359,6 +2822,10 @@ export async function deletePimpinanRfidCardFromFirestore(
   user: User,
   uid: string
 ): Promise<void> {
+  if (await isSupabasePhaseActive(3)) {
+    await callSupabaseDb('delete_rfid_card', { uid }, user);
+    return;
+  }
   const path = `pimpinan_rfid_cards/${uid}`;
   try {
     await withSdkOrRest(
@@ -2375,6 +2842,10 @@ export async function deletePimpinanRfidLogFromFirestore(
   user: User,
   logId: string
 ): Promise<void> {
+  if (await isSupabasePhaseActive(3)) {
+    await callSupabaseDb('delete_rfid_log', { logId }, user);
+    return;
+  }
   const path = `pimpinan_rfid_logs/${logId}`;
   try {
     await withSdkOrRest(
@@ -2698,6 +3169,491 @@ export async function recordPimpinanRfidTapClient(
   }
 
   return logEntry;
+}
+
+const existingPeralatanDocsCache = new Set<string>();
+const existingKebersihanDocsCache = new Set<string>();
+
+function sanitizePeralatanMonthDoc(
+  monthKey: string,
+  raw: Record<string, unknown>
+): MonitoringPeralatanMonthData {
+  const dailyOut: MonitoringPeralatanMonthData['daily'] = {};
+  const rawDaily =
+    raw.daily && typeof raw.daily === 'object'
+      ? (raw.daily as Record<string, unknown>)
+      : {};
+  for (const [dayKey, val] of Object.entries(rawDaily)) {
+    if (!/^\d{1,2}$/.test(dayKey) || !val || typeof val !== 'object') continue;
+    const entry = val as Record<string, unknown>;
+    const cleanShift = (src: unknown): Record<string, number | null> => {
+      const out: Record<string, number | null> = {};
+      if (src && typeof src === 'object') {
+        for (const [itemId, n] of Object.entries(src as Record<string, unknown>)) {
+          if (n === null || n === undefined || n === '') continue;
+          const num = Number(n);
+          if (Number.isFinite(num) && num >= 0) {
+            out[itemId] = Math.round(num);
+          }
+        }
+      }
+      return out;
+    };
+    dailyOut[dayKey] = {
+      shift1: cleanShift(entry.shift1),
+      shift2: cleanShift(entry.shift2),
+      ...(typeof entry.petugas1 === 'string' && entry.petugas1.trim()
+        ? { petugas1: entry.petugas1.trim().slice(0, 80) }
+        : {}),
+      ...(typeof entry.petugas2 === 'string' && entry.petugas2.trim()
+        ? { petugas2: entry.petugas2.trim().slice(0, 80) }
+        : {}),
+      ...(typeof entry.note1 === 'string' && entry.note1.trim()
+        ? { note1: entry.note1.trim().slice(0, 200) }
+        : {}),
+      ...(typeof entry.note2 === 'string' && entry.note2.trim()
+        ? { note2: entry.note2.trim().slice(0, 200) }
+        : {}),
+      ...(typeof entry.updatedAt === 'string' ? { updatedAt: entry.updatedAt } : {}),
+    };
+  }
+
+  const monthlyOut: MonitoringPeralatanMonthData['monthly'] = {};
+  const rawMonthly =
+    raw.monthly && typeof raw.monthly === 'object'
+      ? (raw.monthly as Record<string, unknown>)
+      : {};
+  for (const [itemId, val] of Object.entries(rawMonthly)) {
+    if (!val || typeof val !== 'object') continue;
+    const row = val as Record<string, unknown>;
+    const sa =
+      row.stokAwal !== null && row.stokAwal !== undefined && Number.isFinite(Number(row.stokAwal))
+        ? Math.max(0, Math.round(Number(row.stokAwal)))
+        : null;
+    const sk =
+      row.stokAkhir !== null && row.stokAkhir !== undefined && Number.isFinite(Number(row.stokAkhir))
+        ? Math.max(0, Math.round(Number(row.stokAkhir)))
+        : null;
+    const ket = typeof row.keterangan === 'string' ? row.keterangan.slice(0, 240) : '';
+    monthlyOut[itemId] = { stokAwal: sa, stokAkhir: sk, keterangan: ket };
+  }
+
+  return {
+    monthKey,
+    daily: dailyOut,
+    monthly: monthlyOut,
+  };
+}
+
+function sanitizeKebersihanMonthDoc(
+  monthKey: string,
+  raw: Record<string, unknown>
+): MonitoringKebersihanMonthData {
+  const areasOut: MonitoringKebersihanMonthData['areas'] = {};
+  const rawAreas =
+    raw.areas && typeof raw.areas === 'object'
+      ? (raw.areas as Record<string, unknown>)
+      : {};
+  for (const [areaId, areaVal] of Object.entries(rawAreas)) {
+    if (!areaVal || typeof areaVal !== 'object') continue;
+    const rawDays = (areaVal as Record<string, unknown>).days;
+    const daysOut: MonitoringKebersihanMonthData['areas'][string]['days'] = {};
+    if (rawDays && typeof rawDays === 'object') {
+      for (const [dayKey, dayVal] of Object.entries(rawDays as Record<string, unknown>)) {
+        if (!/^\d{1,2}$/.test(dayKey) || !dayVal || typeof dayVal !== 'object') continue;
+        const d = dayVal as Record<string, unknown>;
+        const s1 = Array.isArray(d.s1)
+          ? Array.from(new Set(d.s1.map((x) => String(x)).filter(Boolean))).slice(0, 50)
+          : [];
+        const s2 = Array.isArray(d.s2)
+          ? Array.from(new Set(d.s2.map((x) => String(x)).filter(Boolean))).slice(0, 50)
+          : [];
+        daysOut[dayKey] = {
+          s1,
+          s2,
+          ...(typeof d.p1 === 'string' && d.p1.trim()
+            ? { p1: d.p1.trim().slice(0, 80) }
+            : {}),
+          ...(typeof d.p2 === 'string' && d.p2.trim()
+            ? { p2: d.p2.trim().slice(0, 80) }
+            : {}),
+          ...(typeof d.n1 === 'string' && d.n1.trim()
+            ? { n1: d.n1.trim().slice(0, 200) }
+            : {}),
+          ...(typeof d.n2 === 'string' && d.n2.trim()
+            ? { n2: d.n2.trim().slice(0, 200) }
+            : {}),
+          ...(typeof d.updatedAt === 'string' ? { updatedAt: d.updatedAt } : {}),
+        };
+      }
+    }
+    areasOut[areaId] = { days: daysOut };
+  }
+
+  return {
+    monthKey,
+    areas: areasOut,
+  };
+}
+
+export async function loadMonitoringPeralatanStore(user: User): Promise<{
+  store: MonitoringPeralatanStore;
+  existingDocs: Set<string>;
+}> {
+  if (await isSupabasePhaseActive(1)) {
+    const rowsRaw = await callSupabaseDb<Array<Record<string, unknown>>>(
+      'load_monitoring_peralatan',
+      {},
+      user
+    );
+    const store: MonitoringPeralatanStore = {};
+    const existingDocs = new Set<string>();
+    for (const row of Array.isArray(rowsRaw) ? rowsRaw : []) {
+      const mk = typeof row.month_key === 'string' ? row.month_key : '';
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      existingDocs.add(mk);
+      existingPeralatanDocsCache.add(mk);
+      store[mk] = sanitizePeralatanMonthDoc(mk, row);
+    }
+    return { store, existingDocs };
+  }
+
+  const path = 'monitoring_peralatan';
+  let docsList: Array<{ id: string; data: () => Record<string, unknown> }> = [];
+  try {
+    docsList = await withSdkOrRest(
+      async () => {
+        const q = query(collection(db, path), limit(12));
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => ({
+          id: d.id,
+          data: () => d.data() as Record<string, unknown>,
+        }));
+      },
+      (u) => restListCollection(u, '', path, 12),
+      user,
+      true
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+
+  const store: MonitoringPeralatanStore = {};
+  const existingDocs = new Set<string>();
+  for (const d of docsList) {
+    const data = d.data();
+    const mk = typeof data.monthKey === 'string' ? data.monthKey : d.id;
+    if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+    existingDocs.add(mk);
+    existingPeralatanDocsCache.add(mk);
+    store[mk] = sanitizePeralatanMonthDoc(mk, data);
+  }
+  return { store, existingDocs };
+}
+
+export async function saveMonitoringPeralatanMonthToFirestore(
+  user: User,
+  role: AccessRole,
+  monthData: MonitoringPeralatanMonthData,
+  existingDocs: Set<string> = existingPeralatanDocsCache
+): Promise<void> {
+  const monthKey = monthData.monthKey;
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+  const docPath = `monitoring_peralatan/${monthKey}`;
+  const ref = doc(db, 'monitoring_peralatan', monthKey);
+  const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 254);
+
+  const sanitized = sanitizePeralatanMonthDoc(monthKey, {
+    daily: monthData.daily,
+    monthly: monthData.monthly,
+  });
+
+  if (await isSupabasePhaseActive(1)) {
+    await callSupabaseDb(
+      'save_monitoring_peralatan',
+      {
+        monthKey,
+        daily: sanitized.daily,
+        monthly: sanitized.monthly,
+      },
+      user
+    );
+    existingDocs.add(monthKey);
+    existingPeralatanDocsCache.add(monthKey);
+    return;
+  }
+
+  const updatePayload = stripUndefinedDeep({
+    updatedByUid: user.uid,
+    updatedByEmail: safeEmail,
+    updatedByRole: role,
+    daily: sanitized.daily,
+    monthly: sanitized.monthly,
+  });
+
+  let triedUpdate = false;
+  if (existingDocs.has(monthKey)) {
+    triedUpdate = true;
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(ref, {
+            ...updatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, docPath, updatePayload, ['updatedAt']),
+        user
+      );
+      return;
+    } catch (err) {
+      if (!isPermissionOrNotFoundError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, docPath);
+      }
+      existingDocs.delete(monthKey);
+      existingPeralatanDocsCache.delete(monthKey);
+    }
+  }
+
+  let snap: RestDocSnapshot | null = null;
+  try {
+    snap = await withSdkOrRest(
+      () => sdkGetDocSnapshot(ref),
+      (u) => restGetDoc(u, docPath),
+      user,
+      true
+    );
+  } catch {
+    snap = null;
+  }
+
+  if (snap?.exists() && !triedUpdate) {
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(ref, {
+            ...updatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, docPath, updatePayload, ['updatedAt']),
+        user
+      );
+      existingDocs.add(monthKey);
+      existingPeralatanDocsCache.add(monthKey);
+      return;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, docPath);
+    }
+  }
+
+  const createPayload = stripUndefinedDeep({
+    monthKey,
+    ...updatePayload,
+  });
+  try {
+    await withSdkOrRest(
+      () =>
+        setDoc(ref, {
+          ...createPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      (u) =>
+        restSetDoc(u, docPath, createPayload, ['createdAt', 'updatedAt']),
+      user
+    );
+    existingDocs.add(monthKey);
+    existingPeralatanDocsCache.add(monthKey);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, docPath);
+  }
+}
+
+export async function loadMonitoringKebersihanStore(user: User): Promise<{
+  store: MonitoringKebersihanStore;
+  existingDocs: Set<string>;
+}> {
+  if (await isSupabasePhaseActive(1)) {
+    const rowsRaw = await callSupabaseDb<Array<Record<string, unknown>>>(
+      'load_monitoring_kebersihan',
+      {},
+      user
+    );
+    const store: MonitoringKebersihanStore = {};
+    const existingDocs = new Set<string>();
+    for (const row of Array.isArray(rowsRaw) ? rowsRaw : []) {
+      const mk = typeof row.month_key === 'string' ? row.month_key : '';
+      if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+      existingDocs.add(mk);
+      existingKebersihanDocsCache.add(mk);
+      store[mk] = sanitizeKebersihanMonthDoc(mk, row);
+    }
+    return { store, existingDocs };
+  }
+
+  const path = 'monitoring_kebersihan';
+  let docsList: Array<{ id: string; data: () => Record<string, unknown> }> = [];
+  try {
+    docsList = await withSdkOrRest(
+      async () => {
+        const q = query(collection(db, path), limit(12));
+        const snap = await getDocs(q);
+        return snap.docs.map((d) => ({
+          id: d.id,
+          data: () => d.data() as Record<string, unknown>,
+        }));
+      },
+      (u) => restListCollection(u, '', path, 12),
+      user,
+      true
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, path);
+  }
+
+  const store: MonitoringKebersihanStore = {};
+  const existingDocs = new Set<string>();
+  for (const d of docsList) {
+    const data = d.data();
+    const mk = typeof data.monthKey === 'string' ? data.monthKey : d.id;
+    if (!/^\d{4}-\d{2}$/.test(mk)) continue;
+    existingDocs.add(mk);
+    existingKebersihanDocsCache.add(mk);
+    store[mk] = sanitizeKebersihanMonthDoc(mk, data);
+  }
+  return { store, existingDocs };
+}
+
+export async function saveMonitoringKebersihanMonthToFirestore(
+  user: User,
+  role: AccessRole,
+  monthData: MonitoringKebersihanMonthData,
+  existingDocs: Set<string> = existingKebersihanDocsCache
+): Promise<void> {
+  const monthKey = monthData.monthKey;
+  if (!/^\d{4}-\d{2}$/.test(monthKey)) return;
+  const docPath = `monitoring_kebersihan/${monthKey}`;
+  const ref = doc(db, 'monitoring_kebersihan', monthKey);
+  const safeEmail = (user.email || '').trim().toLowerCase().slice(0, 254);
+
+  const sanitized = sanitizeKebersihanMonthDoc(monthKey, {
+    areas: monthData.areas,
+  });
+
+  if (await isSupabasePhaseActive(1)) {
+    await callSupabaseDb(
+      'save_monitoring_kebersihan',
+      {
+        monthKey,
+        areas: sanitized.areas,
+      },
+      user
+    );
+    existingDocs.add(monthKey);
+    existingKebersihanDocsCache.add(monthKey);
+    return;
+  }
+
+  const updatePayload = stripUndefinedDeep({
+    updatedByUid: user.uid,
+    updatedByEmail: safeEmail,
+    updatedByRole: role,
+    areas: sanitized.areas,
+  });
+
+  let triedUpdate = false;
+  if (existingDocs.has(monthKey)) {
+    triedUpdate = true;
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(ref, {
+            ...updatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, docPath, updatePayload, ['updatedAt']),
+        user
+      );
+      return;
+    } catch (err) {
+      if (!isPermissionOrNotFoundError(err)) {
+        handleFirestoreError(err, OperationType.UPDATE, docPath);
+      }
+      existingDocs.delete(monthKey);
+      existingKebersihanDocsCache.delete(monthKey);
+    }
+  }
+
+  let snap: RestDocSnapshot | null = null;
+  try {
+    snap = await withSdkOrRest(
+      () => sdkGetDocSnapshot(ref),
+      (u) => restGetDoc(u, docPath),
+      user,
+      true
+    );
+  } catch {
+    snap = null;
+  }
+
+  if (snap?.exists() && !triedUpdate) {
+    try {
+      await withSdkOrRest(
+        () =>
+          updateDoc(ref, {
+            ...updatePayload,
+            updatedAt: serverTimestamp(),
+          }),
+        (u) => restUpdateDoc(u, docPath, updatePayload, ['updatedAt']),
+        user
+      );
+      existingDocs.add(monthKey);
+      existingKebersihanDocsCache.add(monthKey);
+      return;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, docPath);
+    }
+  }
+
+  const createPayload = stripUndefinedDeep({
+    monthKey,
+    ...updatePayload,
+  });
+  try {
+    await withSdkOrRest(
+      () =>
+        setDoc(ref, {
+          ...createPayload,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }),
+      (u) =>
+        restSetDoc(u, docPath, createPayload, ['createdAt', 'updatedAt']),
+      user
+    );
+    existingDocs.add(monthKey);
+    existingKebersihanDocsCache.add(monthKey);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, docPath);
+  }
+}
+
+export async function loadKaryawanWorkspace(user: User): Promise<{
+  peralatanStore: MonitoringPeralatanStore;
+  peralatanExistingDocs: Set<string>;
+  kebersihanStore: MonitoringKebersihanStore;
+  kebersihanExistingDocs: Set<string>;
+}> {
+  const [, peralatan, kebersihan] = await Promise.all([
+    ensureUserProfile(user, 'karyawan'),
+    loadMonitoringPeralatanStore(user),
+    loadMonitoringKebersihanStore(user),
+  ]);
+  return {
+    peralatanStore: peralatan.store,
+    peralatanExistingDocs: peralatan.existingDocs,
+    kebersihanStore: kebersihan.store,
+    kebersihanExistingDocs: kebersihan.existingDocs,
+  };
 }
 
 

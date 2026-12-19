@@ -1,9 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cert, getApps, initializeApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
-import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 
 export const DEFAULT_SHIFT_CUTOFF = {
   pagiStartHour: 5,
@@ -21,8 +18,14 @@ const DEFAULT_MAIN_DATABASE_ID =
   'ai-studio-penyetan234super-27876079-832e-48b9-9567-32951596abf9';
 const DEFAULT_RFID_PROJECT_ID = 'rfid-8a02b';
 
-/** @type {import('firebase-admin/firestore').Firestore | null} */
-let cachedRfidFirestore = null;
+const GOOGLE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+
+/** @type {{ certs: Record<string, string>; expiresAtMs: number; fetchedAtMs: number }} */
+let cachedGoogleCerts = { certs: {}, expiresAtMs: 0, fetchedAtMs: 0 };
+
+/** @type {{ cacheKey: string; accessToken: string; expiresAtMs: number } | null} */
+let cachedServiceToken = null;
 
 function readMainFirebaseConfig() {
   try {
@@ -63,13 +66,6 @@ function getMainFirebaseInfo() {
   };
 }
 
-function getMainAuthApp() {
-  const { projectId } = getMainFirebaseInfo();
-  const existing = getApps().find((a) => a.name === 'main-auth');
-  if (existing) return existing;
-  return initializeApp({ projectId }, 'main-auth');
-}
-
 function parseServiceAccountJson(rawInput) {
   let raw = String(rawInput || '').trim();
   if (!raw) return null;
@@ -79,24 +75,200 @@ function parseServiceAccountJson(rawInput) {
   ) {
     raw = raw.slice(1, -1).trim();
   }
+  let parsed = null;
   try {
-    return JSON.parse(raw);
+    parsed = JSON.parse(raw);
   } catch {
-    // Handle multi-line pasted private_key newlines if someone pasted raw multiline JSON
     const escapedNewlines = raw.replace(/\r?\n/g, '\\n');
     try {
-      return JSON.parse(escapedNewlines);
+      parsed = JSON.parse(escapedNewlines);
     } catch {
       throw new Error(
         'Format JSON pada env RFID_FIREBASE_SERVICE_ACCOUNT_JSON tidak valid. Salin ulang isi utuh file .json dari Firebase Console.'
       );
     }
   }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Env RFID_FIREBASE_SERVICE_ACCOUNT_JSON bukan objek JSON yang valid.');
+  }
+  if (typeof parsed.private_key === 'string') {
+    parsed.private_key = parsed.private_key.replace(/\\n/g, '\n');
+  }
+  return parsed;
 }
 
-function getRfidFirestore() {
-  if (cachedRfidFirestore) return cachedRfidFirestore;
+function base64UrlEncode(input) {
+  const buf = Buffer.isBuffer(input) ? input : Buffer.from(String(input), 'utf8');
+  return buf.toString('base64url');
+}
 
+function decodeJwtPartJson(part) {
+  const jsonStr = Buffer.from(part, 'base64url').toString('utf8');
+  return JSON.parse(jsonStr);
+}
+
+async function fetchGooglePublicCerts(forceRefresh = false) {
+  const nowMs = Date.now();
+  if (
+    !forceRefresh &&
+    cachedGoogleCerts.expiresAtMs > nowMs &&
+    Object.keys(cachedGoogleCerts.certs).length > 0
+  ) {
+    return cachedGoogleCerts.certs;
+  }
+
+  const res = await fetch(GOOGLE_CERTS_URL);
+  if (!res.ok) {
+    throw new Error(`Gagal mengambil sertifikat publik Google (HTTP ${res.status}).`);
+  }
+  const certs = await res.json();
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = /max-age=(\d+)/i.exec(cacheControl);
+  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
+  cachedGoogleCerts = {
+    certs: certs && typeof certs === 'object' ? certs : {},
+    expiresAtMs: nowMs + Math.max(60, maxAgeSec) * 1000,
+    fetchedAtMs: nowMs,
+  };
+  return cachedGoogleCerts.certs;
+}
+
+async function verifyMainFirebaseIdToken(idToken, mainProjectId) {
+  const parts = String(idToken || '').split('.');
+  if (parts.length !== 3) {
+    throw new Error('Token JWT tidak valid.');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeJwtPartJson(headerB64);
+  const claims = decodeJwtPartJson(payloadB64);
+
+  if (header?.alg !== 'RS256' || typeof header?.kid !== 'string' || !header.kid) {
+    throw new Error('Algoritma atau key ID token tidak valid.');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIss = `https://securetoken.google.com/${mainProjectId}`;
+  if (
+    claims?.aud !== mainProjectId ||
+    claims?.iss !== expectedIss ||
+    typeof claims?.sub !== 'string' ||
+    !claims.sub ||
+    claims.sub.length > 128 ||
+    typeof claims?.exp !== 'number' ||
+    claims.exp <= nowSec ||
+    typeof claims?.iat !== 'number' ||
+    claims.iat > nowSec + 300
+  ) {
+    throw new Error('Klaim token autentikasi tidak valid atau kedaluwarsa.');
+  }
+
+  let certs = await fetchGooglePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem && Date.now() - cachedGoogleCerts.fetchedAtMs > 60_000) {
+    certs = await fetchGooglePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Kunci penandatangan token tidak ditemukan.');
+  }
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  const sigBuf = Buffer.from(sigB64, 'base64url');
+  if (!verifier.verify(certPem, sigBuf)) {
+    throw new Error('Tanda tangan token autentikasi tidak valid.');
+  }
+
+  return claims;
+}
+
+async function fetchMetadataServerToken() {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 1500);
+  try {
+    const res = await fetch(
+      'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token',
+      {
+        headers: { 'Metadata-Flavor': 'Google' },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timeoutId);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (typeof data?.access_token === 'string' && data.access_token) {
+      return {
+        accessToken: data.access_token,
+        expiresInSec: typeof data.expires_in === 'number' ? data.expires_in : 1800,
+      };
+    }
+    return null;
+  } catch {
+    clearTimeout(timeoutId);
+    return null;
+  }
+}
+
+async function exchangeServiceAccountAccessToken(sa) {
+  if (typeof sa.client_email !== 'string' || typeof sa.private_key !== 'string') {
+    throw new Error(
+      'Isi RFID_FIREBASE_SERVICE_ACCOUNT_JSON tidak lengkap (harus memuat client_email dan private_key).'
+    );
+  }
+  const tokenUri =
+    typeof sa.token_uri === 'string' && sa.token_uri.trim()
+      ? sa.token_uri.trim()
+      : 'https://oauth2.googleapis.com/token';
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const headerB64 = base64UrlEncode(JSON.stringify({ alg: 'RS256', typ: 'JWT' }));
+  const payloadB64 = base64UrlEncode(
+    JSON.stringify({
+      iss: sa.client_email,
+      sub: sa.client_email,
+      aud: tokenUri,
+      scope: 'https://www.googleapis.com/auth/datastore',
+      iat: nowSec,
+      exp: nowSec + 3600,
+    })
+  );
+
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const signer = crypto.createSign('RSA-SHA256');
+  signer.update(signingInput);
+  signer.end();
+  const signatureB64 = signer.sign(sa.private_key).toString('base64url');
+  const assertion = `${signingInput}.${signatureB64}`;
+
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+    assertion,
+  }).toString();
+
+  const res = await fetch(tokenUri, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  if (!res.ok || !json?.access_token) {
+    const detail = json?.error_description || json?.error || text.slice(0, 180);
+    throw new Error(`Gagal otorisasi service account RFID: ${detail}`);
+  }
+  return {
+    accessToken: String(json.access_token),
+    expiresInSec: typeof json.expires_in === 'number' ? json.expires_in : 3600,
+  };
+}
+
+async function getRfidFirestoreContext() {
   const saJson = String(
     process.env.RFID_FIREBASE_SERVICE_ACCOUNT_JSON ||
       process.env.FIREBASE_SERVICE_ACCOUNT_JSON ||
@@ -117,26 +289,230 @@ function getRfidFirestore() {
     process.env.RFID_FIREBASE_DATABASE_ID || '(default)'
   ).trim();
 
-  let app = getApps().find((a) => a.name === 'rfid-backend');
-  if (!app) {
-    if (parsedSa) {
-      app = initializeApp(
-        {
-          credential: cert(parsedSa),
-          projectId,
-        },
-        'rfid-backend'
+  const cacheKey = `${projectId}:${databaseId}:${parsedSa?.client_email || 'metadata'}`;
+  const nowMs = Date.now();
+
+  let accessToken = '';
+  if (
+    cachedServiceToken &&
+    cachedServiceToken.cacheKey === cacheKey &&
+    cachedServiceToken.expiresAtMs > nowMs + 120_000
+  ) {
+    accessToken = cachedServiceToken.accessToken;
+  } else if (parsedSa) {
+    const tokenRes = await exchangeServiceAccountAccessToken(parsedSa);
+    cachedServiceToken = {
+      cacheKey,
+      accessToken: tokenRes.accessToken,
+      expiresAtMs: nowMs + tokenRes.expiresInSec * 1000,
+    };
+    accessToken = tokenRes.accessToken;
+  } else {
+    const metaRes = await fetchMetadataServerToken();
+    if (!metaRes) {
+      throw new Error(
+        'Env RFID_FIREBASE_SERVICE_ACCOUNT_JSON belum terbaca di server. Pastikan sudah diisi pada Environment Variables (Production & Preview) lalu lakukan Redeploy.'
       );
-    } else {
-      app = initializeApp({ projectId }, 'rfid-backend');
     }
+    cachedServiceToken = {
+      cacheKey,
+      accessToken: metaRes.accessToken,
+      expiresAtMs: nowMs + metaRes.expiresInSec * 1000,
+    };
+    accessToken = metaRes.accessToken;
   }
 
-  cachedRfidFirestore =
-    databaseId && databaseId !== '(default)'
-      ? getFirestore(app, databaseId)
-      : getFirestore(app);
-  return cachedRfidFirestore;
+  const docNamePrefix = `projects/${projectId}/databases/${databaseId}/documents`;
+  const baseUrl = `https://firestore.googleapis.com/v1/${docNamePrefix}`;
+  return { projectId, databaseId, accessToken, docNamePrefix, baseUrl };
+}
+
+function toFirestoreValue(val) {
+  if (val === null || val === undefined) {
+    return { nullValue: null };
+  }
+  if (typeof val === 'boolean') {
+    return { booleanValue: val };
+  }
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return { integerValue: '0' };
+    return Number.isInteger(val)
+      ? { integerValue: String(val) }
+      : { doubleValue: val };
+  }
+  if (typeof val === 'string') {
+    return { stringValue: val };
+  }
+  if (Array.isArray(val)) {
+    return {
+      arrayValue: {
+        values: val.map((item) => toFirestoreValue(item)),
+      },
+    };
+  }
+  if (typeof val === 'object') {
+    return {
+      mapValue: {
+        fields: toFirestoreFields(val),
+      },
+    };
+  }
+  return { stringValue: String(val) };
+}
+
+function toFirestoreFields(obj) {
+  /** @type {Record<string, unknown>} */
+  const fields = {};
+  for (const [k, v] of Object.entries(obj || {})) {
+    if (v === undefined) continue;
+    fields[k] = toFirestoreValue(v);
+  }
+  return fields;
+}
+
+function fromFirestoreValue(fv) {
+  if (!fv || typeof fv !== 'object') return null;
+  if ('stringValue' in fv) return fv.stringValue;
+  if ('booleanValue' in fv) return fv.booleanValue;
+  if ('integerValue' in fv) return Number(fv.integerValue);
+  if ('doubleValue' in fv) return Number(fv.doubleValue);
+  if ('timestampValue' in fv) return fv.timestampValue;
+  if ('nullValue' in fv) return null;
+  if ('arrayValue' in fv) {
+    const vals = fv.arrayValue?.values;
+    return Array.isArray(vals) ? vals.map(fromFirestoreValue) : [];
+  }
+  if ('mapValue' in fv) {
+    return fromFirestoreFields(fv.mapValue?.fields || {});
+  }
+  return null;
+}
+
+function fromFirestoreFields(fields) {
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  if (!fields || typeof fields !== 'object') return out;
+  for (const [k, fv] of Object.entries(fields)) {
+    out[k] = fromFirestoreValue(fv);
+  }
+  return out;
+}
+
+function extractFirestoreRestError(statusCode, rawText) {
+  try {
+    const parsed = JSON.parse(rawText);
+    const errObj = Array.isArray(parsed) ? parsed[0]?.error : parsed?.error;
+    const msg = errObj?.message || rawText;
+    const status = errObj?.status || '';
+    return `${statusCode} ${status}: ${msg}`.trim();
+  } catch {
+    return `HTTP ${statusCode}: ${rawText.slice(0, 200)}`;
+  }
+}
+
+async function firestoreGetDoc(ctx, collection, docId) {
+  const url = `${ctx.baseUrl}/${collection}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${ctx.accessToken}` },
+  });
+  if (res.status === 404) {
+    const text = await res.text();
+    if (text.includes('does not exist') && text.includes('database')) {
+      throw new Error(extractFirestoreRestError(res.status, text));
+    }
+    return { exists: false, data: {} };
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(extractFirestoreRestError(res.status, text));
+  }
+  const doc = JSON.parse(text);
+  return {
+    exists: true,
+    data: fromFirestoreFields(doc.fields || {}),
+  };
+}
+
+async function firestoreListDocs(ctx, collection, pageSize = 250) {
+  const url = `${ctx.baseUrl}/${collection}?pageSize=${pageSize}`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${ctx.accessToken}` },
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(extractFirestoreRestError(res.status, text));
+  }
+  const json = JSON.parse(text);
+  const documents = Array.isArray(json?.documents) ? json.documents : [];
+  return documents.map((doc) => ({
+    id: String(doc.name || '').split('/').pop() || '',
+    data: fromFirestoreFields(doc.fields || {}),
+  }));
+}
+
+async function firestoreRunEqQuery(ctx, collection, fieldPath, stringValue, limit = 500) {
+  const url = `${ctx.baseUrl}:runQuery`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${ctx.accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: collection }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath },
+            op: 'EQUAL',
+            value: { stringValue },
+          },
+        },
+        limit,
+      },
+    }),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(extractFirestoreRestError(res.status, text));
+  }
+  const rows = JSON.parse(text);
+  if (!Array.isArray(rows)) return [];
+  return rows
+    .filter((r) => Boolean(r?.document))
+    .map((r) => ({
+      id: String(r.document.name || '').split('/').pop() || '',
+      data: fromFirestoreFields(r.document.fields || {}),
+    }));
+}
+
+async function firestoreCommitWrite(ctx, write) {
+  const url = `${ctx.baseUrl}:commit`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${ctx.accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ writes: [write] }),
+  });
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(extractFirestoreRestError(res.status, text));
+  }
+}
+
+async function firestoreDeleteDoc(ctx, collection, docId) {
+  const url = `${ctx.baseUrl}/${collection}/${encodeURIComponent(docId)}`;
+  const res = await fetch(url, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${ctx.accessToken}` },
+  });
+  if (res.status === 404) return;
+  const text = await res.text();
+  if (!res.ok) {
+    throw new Error(extractFirestoreRestError(res.status, text));
+  }
 }
 
 function sha256Hex(value) {
@@ -363,8 +739,8 @@ function parseRequestBody(req) {
   }
 }
 
-async function readRfidConfigDoc(db) {
-  const cfgSnap = await db.collection('pimpinan_rfid_config').doc('settings').get();
+async function readRfidConfigDoc(ctx) {
+  const cfgSnap = await firestoreGetDoc(ctx, 'pimpinan_rfid_config', 'settings');
   if (!cfgSnap.exists) {
     return {
       exists: false,
@@ -375,7 +751,7 @@ async function readRfidConfigDoc(db) {
       updatedByEmail: '',
     };
   }
-  const cfgData = cfgSnap.data() ?? {};
+  const cfgData = cfgSnap.data ?? {};
   const sc = cfgData.shiftConfig ?? {};
   const rawKeys = Array.isArray(cfgData.deviceKeys) ? cfgData.deviceKeys : [];
   const rawFonnte = cfgData.fonnteConfig ?? {};
@@ -450,16 +826,15 @@ async function readRfidConfigDoc(db) {
 }
 
 async function recordRfidTapToFirestore(params) {
-  const { db, cfg, uid, nama, bagian, keterangan, jk, source } = params;
+  const { ctx, cfg, uid, nama, bagian, keterangan, jk, source } = params;
   const shiftConfig = cfg.shiftConfig;
 
   const nowMs = Date.now();
   const { dateISO, monthKey, timeWIB, hour, minute } = getJakartaClockParts(nowMs);
   const currentMinOfDay = hour * 60 + minute;
 
-  const cardRef = db.collection('pimpinan_rfid_cards').doc(uid);
-  const cardSnap = await cardRef.get();
-  const cardData = cardSnap.exists ? cardSnap.data() : undefined;
+  const cardSnap = await firestoreGetDoc(ctx, 'pimpinan_rfid_cards', uid);
+  const cardData = cardSnap.exists ? cardSnap.data : undefined;
 
   if (cardData && cardData.active === false) {
     return {
@@ -494,12 +869,15 @@ async function recordRfidTapToFirestore(params) {
     Boolean(cardData?.isVip) ||
     resolvedKeterangan.toUpperCase().includes('VIP');
 
-  const todaySnap = await db
-    .collection('pimpinan_rfid_logs')
-    .where('dateISO', '==', dateISO)
-    .get();
-  const sameCardTapsToday = todaySnap.docs
-    .map((d) => d.data())
+  const todayRows = await firestoreRunEqQuery(
+    ctx,
+    'pimpinan_rfid_logs',
+    'dateISO',
+    dateISO,
+    500
+  );
+  const sameCardTapsToday = todayRows
+    .map((d) => d.data)
     .filter((d) => d.uid === uid && typeof d.timestampMs === 'number')
     .sort((a, b) => a.timestampMs - b.timestampMs);
 
@@ -576,39 +954,63 @@ async function recordRfidTapToFirestore(params) {
     lateMinutes,
     isVip,
     source,
-    createdAt: FieldValue.serverTimestamp(),
-    updatedAt: FieldValue.serverTimestamp(),
   };
   if (resolvedEmployeeId) {
     logDoc.employeeId = resolvedEmployeeId;
   }
 
-  await db.collection('pimpinan_rfid_logs').doc(logId).set(logDoc);
+  await firestoreCommitWrite(ctx, {
+    update: {
+      name: `${ctx.docNamePrefix}/pimpinan_rfid_logs/${encodeURIComponent(logId)}`,
+      fields: toFirestoreFields(logDoc),
+    },
+    updateTransforms: [
+      { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+      { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+    ],
+  });
 
   if (cardSnap.exists) {
-    await cardRef.update({
-      lastTapDateISO: dateISO,
-      lastTapTimeWIB: timeWIB,
-      lastTapStatus: status,
-      totalTaps: FieldValue.increment(1),
-      updatedAt: FieldValue.serverTimestamp(),
+    await firestoreCommitWrite(ctx, {
+      update: {
+        name: `${ctx.docNamePrefix}/pimpinan_rfid_cards/${encodeURIComponent(uid)}`,
+        fields: toFirestoreFields({
+          lastTapDateISO: dateISO,
+          lastTapTimeWIB: timeWIB,
+          lastTapStatus: status,
+        }),
+      },
+      updateMask: {
+        fieldPaths: ['lastTapDateISO', 'lastTapTimeWIB', 'lastTapStatus'],
+      },
+      updateTransforms: [
+        { fieldPath: 'totalTaps', increment: { integerValue: '1' } },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
     });
   } else {
-    await cardRef.set({
-      uid,
-      nama: resolvedNama,
-      bagian: resolvedBagian,
-      keterangan: resolvedKeterangan,
-      jk: resolvedJk,
-      isVip,
-      active: true,
-      shiftOverride: 'AUTO',
-      lastTapDateISO: dateISO,
-      lastTapTimeWIB: timeWIB,
-      lastTapStatus: status,
-      totalTaps: 1,
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp(),
+    await firestoreCommitWrite(ctx, {
+      update: {
+        name: `${ctx.docNamePrefix}/pimpinan_rfid_cards/${encodeURIComponent(uid)}`,
+        fields: toFirestoreFields({
+          uid,
+          nama: resolvedNama,
+          bagian: resolvedBagian,
+          keterangan: resolvedKeterangan,
+          jk: resolvedJk,
+          isVip,
+          active: true,
+          shiftOverride: 'AUTO',
+          lastTapDateISO: dateISO,
+          lastTapTimeWIB: timeWIB,
+          lastTapStatus: status,
+          totalTaps: 1,
+        }),
+      },
+      updateTransforms: [
+        { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+      ],
     });
   }
 
@@ -721,8 +1123,8 @@ export async function processRfidAbsensiRequest(req) {
       };
     }
 
-    const db = getRfidFirestore();
-    const cfg = await readRfidConfigDoc(db);
+    const ctx = await getRfidFirestoreContext();
+    const cfg = await readRfidConfigDoc(ctx);
 
     const incomingHash = sha256Hex(apiKey);
     const envKeysRaw = (process.env.RFID_DEVICE_KEY || '').trim();
@@ -753,7 +1155,7 @@ export async function processRfidAbsensiRequest(req) {
     }
 
     const tapResult = await recordRfidTapToFirestore({
-      db,
+      ctx,
       cfg,
       uid,
       nama,
@@ -814,11 +1216,11 @@ async function verifyPimpinanCaller(headers) {
     };
   }
 
+  const { projectId, databaseId } = getMainFirebaseInfo();
   let uid = '';
   let email = '';
   try {
-    const mainAuthApp = getMainAuthApp();
-    const decoded = await getAuth(mainAuthApp).verifyIdToken(idToken);
+    const decoded = await verifyMainFirebaseIdToken(idToken, projectId);
     if (decoded.email_verified !== true || typeof decoded.email !== 'string') {
       return {
         ok: false,
@@ -826,7 +1228,7 @@ async function verifyPimpinanCaller(headers) {
         error: 'Email akun belum terverifikasi.',
       };
     }
-    uid = decoded.uid;
+    uid = decoded.sub;
     email = decoded.email.trim().toLowerCase();
   } catch {
     return {
@@ -837,7 +1239,6 @@ async function verifyPimpinanCaller(headers) {
   }
 
   try {
-    const { projectId, databaseId } = getMainFirebaseInfo();
     const accountId = toAllowedAccountIdServer(email);
     const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/${encodeURIComponent(databaseId)}/documents/allowed_accounts/${encodeURIComponent(accountId)}`;
     const res = await fetch(restUrl, {
@@ -903,7 +1304,7 @@ export async function processRfidManageRequest(req) {
       };
     }
 
-    const db = getRfidFirestore();
+    const ctx = await getRfidFirestoreContext();
     const body = parsed.data;
     const action = sanitizeString(body.action, 40);
 
@@ -912,19 +1313,15 @@ export async function processRfidManageRequest(req) {
         ? String(body.monthKey)
         : getJakartaClockParts(Date.now()).monthKey;
 
-      const [logsSnap, cardsSnap, cfg] = await Promise.all([
-        db
-          .collection('pimpinan_rfid_logs')
-          .where('monthKey', '==', monthKey)
-          .limit(500)
-          .get(),
-        db.collection('pimpinan_rfid_cards').limit(250).get(),
-        readRfidConfigDoc(db),
+      const [logRows, cardRows, cfg] = await Promise.all([
+        firestoreRunEqQuery(ctx, 'pimpinan_rfid_logs', 'monthKey', monthKey, 500),
+        firestoreListDocs(ctx, 'pimpinan_rfid_cards', 250),
+        readRfidConfigDoc(ctx),
       ]);
 
-      const logs = logsSnap.docs
+      const logs = logRows
         .map((d) => {
-          const data = d.data();
+          const data = d.data;
           return {
             id: typeof data.id === 'string' && data.id ? data.id : d.id,
             uid: typeof data.uid === 'string' ? data.uid : '',
@@ -958,9 +1355,9 @@ export async function processRfidManageRequest(req) {
         })
         .sort((a, b) => b.timestampMs - a.timestampMs);
 
-      const cards = cardsSnap.docs
+      const cards = cardRows
         .map((d) => {
-          const data = d.data();
+          const data = d.data;
           const rawShift = data.shiftOverride;
           const shiftOverride =
             rawShift === 'Pagi' || rawShift === 'Siang' || rawShift === 'Malam'
@@ -1044,8 +1441,7 @@ export async function processRfidManageRequest(req) {
       const cleanToken =
         typeof rawFonnte.token === 'string' ? rawFonnte.token.trim().slice(0, 256) : '';
 
-      const ref = db.collection('pimpinan_rfid_config').doc('settings');
-      const existingSnap = await ref.get();
+      const existingSnap = await firestoreGetDoc(ctx, 'pimpinan_rfid_config', 'settings');
 
       const payload = {
         id: 'settings',
@@ -1091,11 +1487,34 @@ export async function processRfidManageRequest(req) {
         },
         updatedByUid: caller.uid,
         updatedByEmail: caller.email,
-        updatedAt: FieldValue.serverTimestamp(),
-        ...(!existingSnap.exists ? { createdAt: FieldValue.serverTimestamp() } : {}),
       };
 
-      await ref.set(payload, { merge: true });
+      const fieldPaths = [
+        'id',
+        'shiftConfig',
+        'deviceKeys',
+        'fonnteConfig.enabled',
+        'fonnteConfig.target',
+        ...(cleanToken ? ['fonnteConfig.token'] : []),
+        'updatedByUid',
+        'updatedByEmail',
+      ];
+      const updateTransforms = [
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ...(!existingSnap.exists
+          ? [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }]
+          : []),
+      ];
+
+      await firestoreCommitWrite(ctx, {
+        update: {
+          name: `${ctx.docNamePrefix}/pimpinan_rfid_config/settings`,
+          fields: toFirestoreFields(payload),
+        },
+        updateMask: { fieldPaths },
+        updateTransforms,
+      });
+
       return { statusCode: 200, body: { ok: true } };
     }
 
@@ -1108,8 +1527,7 @@ export async function processRfidManageRequest(req) {
           body: { ok: false, error: 'UID kartu RFID tidak valid.' },
         };
       }
-      const ref = db.collection('pimpinan_rfid_cards').doc(cleanUid);
-      const existingSnap = await ref.get();
+      const existingSnap = await firestoreGetDoc(ctx, 'pimpinan_rfid_cards', cleanUid);
 
       const shiftOverride =
         rawCard.shiftOverride === 'Pagi' ||
@@ -1117,6 +1535,11 @@ export async function processRfidManageRequest(req) {
         rawCard.shiftOverride === 'Malam'
           ? rawCard.shiftOverride
           : 'AUTO';
+
+      const employeeId =
+        typeof rawCard.employeeId === 'string' && rawCard.employeeId.trim()
+          ? rawCard.employeeId.trim().slice(0, 64)
+          : '';
 
       const cleanCard = {
         uid: cleanUid,
@@ -1127,9 +1550,7 @@ export async function processRfidManageRequest(req) {
         isVip: Boolean(rawCard.isVip),
         active: rawCard.active !== false,
         shiftOverride,
-        ...(typeof rawCard.employeeId === 'string' && rawCard.employeeId.trim()
-          ? { employeeId: rawCard.employeeId.trim().slice(0, 64) }
-          : {}),
+        ...(employeeId ? { employeeId } : {}),
         totalTaps: typeof rawCard.totalTaps === 'number' ? rawCard.totalTaps : 0,
         ...(typeof rawCard.lastTapDateISO === 'string'
           ? { lastTapDateISO: rawCard.lastTapDateISO }
@@ -1142,15 +1563,37 @@ export async function processRfidManageRequest(req) {
           : {}),
       };
 
-      await ref.set(
-        {
-          ...cleanCard,
-          ...(rawCard.employeeId ? {} : { employeeId: FieldValue.delete() }),
-          updatedAt: FieldValue.serverTimestamp(),
-          ...(!existingSnap.exists ? { createdAt: FieldValue.serverTimestamp() } : {}),
+      const fieldPaths = [
+        'uid',
+        'nama',
+        'bagian',
+        'keterangan',
+        'jk',
+        'isVip',
+        'active',
+        'shiftOverride',
+        'employeeId',
+        'totalTaps',
+        ...(typeof rawCard.lastTapDateISO === 'string' ? ['lastTapDateISO'] : []),
+        ...(typeof rawCard.lastTapTimeWIB === 'string' ? ['lastTapTimeWIB'] : []),
+        ...(typeof rawCard.lastTapStatus === 'string' ? ['lastTapStatus'] : []),
+      ];
+      const updateTransforms = [
+        { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+        ...(!existingSnap.exists
+          ? [{ fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' }]
+          : []),
+      ];
+
+      await firestoreCommitWrite(ctx, {
+        update: {
+          name: `${ctx.docNamePrefix}/pimpinan_rfid_cards/${encodeURIComponent(cleanUid)}`,
+          fields: toFirestoreFields(cleanCard),
         },
-        { merge: true }
-      );
+        updateMask: { fieldPaths },
+        updateTransforms,
+      });
+
       return { statusCode: 200, body: { ok: true, card: cleanCard } };
     }
 
@@ -1162,7 +1605,7 @@ export async function processRfidManageRequest(req) {
           body: { ok: false, error: 'UID kartu tidak valid.' },
         };
       }
-      await db.collection('pimpinan_rfid_cards').doc(cleanUid).delete();
+      await firestoreDeleteDoc(ctx, 'pimpinan_rfid_cards', cleanUid);
       return { statusCode: 200, body: { ok: true } };
     }
 
@@ -1174,7 +1617,7 @@ export async function processRfidManageRequest(req) {
           body: { ok: false, error: 'ID log tidak valid.' },
         };
       }
-      await db.collection('pimpinan_rfid_logs').doc(logId).delete();
+      await firestoreDeleteDoc(ctx, 'pimpinan_rfid_logs', logId);
       return { statusCode: 200, body: { ok: true } };
     }
 
@@ -1185,9 +1628,9 @@ export async function processRfidManageRequest(req) {
       const keterangan = sanitizeString(body.keterangan, 120) || 'Simulasi Pimpinan';
       const jk = sanitizeString(body.jk, 20) || 'L';
 
-      const cfg = await readRfidConfigDoc(db);
+      const cfg = await readRfidConfigDoc(ctx);
       const tapResult = await recordRfidTapToFirestore({
-        db,
+        ctx,
         cfg,
         uid,
         nama,

@@ -2,6 +2,7 @@ import React from 'react';
 import {
   FIREBASE_CONSOLE_UPGRADE_URL,
   isFirestoreOfflineError,
+  isFirestoreQuotaError,
 } from '../lib/firebase';
 
 interface ErrorBoundaryState {
@@ -22,19 +23,21 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     const raw = error?.message || 'Terjadi kesalahan pada aplikasi.';
     let displayMsg = raw;
-    let isQuota = raw.includes('Quota exceeded');
+    const isQuota = isFirestoreQuotaError(error);
 
     try {
       const parsed = JSON.parse(raw) as { error?: string };
       if (parsed && typeof parsed.error === 'string') {
         displayMsg = parsed.error;
-        isQuota = parsed.error.includes('Quota exceeded');
       }
     } catch {
       // Keep raw error message
     }
 
-    if (isFirestoreOfflineError(error)) {
+    if (isQuota) {
+      displayMsg =
+        'Kuota harian database Firestore telah habis. Kuota direset otomatis setiap hari (tengah malam waktu Pacific / sekitar pukul 15.00 WIB), atau aktifkan billing pada proyek Firebase untuk melanjutkan tanpa menunggu reset.';
+    } else if (isFirestoreOfflineError(error)) {
       displayMsg =
         'Koneksi ke server database terputus atau belum merespons. Periksa koneksi internet Anda lalu muat ulang halaman.';
     }
@@ -60,9 +63,7 @@ export class ErrorBoundary extends React.Component<
               : 'Terjadi Kendala Koneksi Data'}
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            {this.state.isQuotaError
-              ? 'Kuota harian database tercapai dan akan direset otomatis keesokan harinya (midnight Pacific).'
-              : this.state.message}
+            {this.state.message}
           </p>
           {this.state.isQuotaError && (
             <a

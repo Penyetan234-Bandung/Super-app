@@ -317,7 +317,7 @@ export interface StockMonitoringMonthData {
 
 export type StockMonitoringStore = Record<string, StockMonitoringMonthData>;
 
-export type AccessRole = 'user' | 'admin' | 'pimpinan' | 'kasir';
+export type AccessRole = 'user' | 'admin' | 'pimpinan' | 'kasir' | 'karyawan';
 
 export type AbsensiStatusCode =
   | ''
@@ -576,6 +576,64 @@ export interface PimpinanRfidConfig {
   updatedByEmail: string;
 }
 
+export type MonitoringShiftKey = 'shift1' | 'shift2';
+
+export interface PeralatanDayEntry {
+  shift1: Record<string, number | null>;
+  shift2: Record<string, number | null>;
+  petugas1?: string;
+  petugas2?: string;
+  note1?: string;
+  note2?: string;
+  updatedAt?: string;
+}
+
+export interface PeralatanMonthlyRow {
+  stokAwal: number | null;
+  stokAkhir: number | null;
+  keterangan: string;
+}
+
+export interface MonitoringPeralatanMonthData {
+  monthKey: string;
+  daily: Record<string, PeralatanDayEntry>;
+  monthly: Record<string, PeralatanMonthlyRow>;
+}
+
+export type MonitoringPeralatanStore = Record<string, MonitoringPeralatanMonthData>;
+
+export type KebersihanAreaId =
+  | 'mess'
+  | 'mushola'
+  | 'toilet'
+  | 'kantor'
+  | 'area'
+  | 'sb'
+  | 'sgp'
+  | 'tgk'
+  | 'jam_ramai';
+
+export interface KebersihanDayEntry {
+  s1: string[];
+  s2: string[];
+  p1?: string;
+  p2?: string;
+  n1?: string;
+  n2?: string;
+  updatedAt?: string;
+}
+
+export interface KebersihanAreaMonthData {
+  days: Record<string, KebersihanDayEntry>;
+}
+
+export interface MonitoringKebersihanMonthData {
+  monthKey: string;
+  areas: Record<string, KebersihanAreaMonthData>;
+}
+
+export type MonitoringKebersihanStore = Record<string, MonitoringKebersihanMonthData>;
+
 export type ActiveTab =
   | 'home'
   | 'input'
@@ -584,6 +642,8 @@ export type ActiveTab =
   | 'stok_akhir'
   | 'matang_sambal'
   | 'monitoring_stok'
+  | 'monitoring_peralatan'
+  | 'monitoring_kebersihan'
   | 'rusak_karyawan'
   | 'daftar_harga'
   | 'hpp_sayuran'

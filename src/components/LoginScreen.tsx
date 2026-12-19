@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import kitchenPrepImg from '../assets/images/penyetan_kitchen_prep_1796643716909.jpg';
 import {
+  FIREBASE_CONSOLE_UPGRADE_URL,
   auth,
   googleProvider,
   sendVerificationEmailSafe,
@@ -38,6 +39,7 @@ interface LoginScreenProps {
   pendingVerificationUser?: User | null;
   deniedUser?: User | null;
   accessErrorMsg?: string | null;
+  isQuotaError?: boolean;
   onVerifiedRefresh?: () => Promise<boolean>;
   onRetryAccessCheck?: () => void;
   onClearCachedAndSignOut?: () => Promise<void>;
@@ -73,6 +75,8 @@ function getFirebaseAuthErrorMessage(err: unknown): string {
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code?: string }).code)
       : '';
+  const host =
+    typeof window !== 'undefined' ? window.location.hostname : '';
 
   switch (code) {
     case 'auth/invalid-credential':
@@ -87,10 +91,22 @@ function getFirebaseAuthErrorMessage(err: unknown): string {
       return 'Password terlalu lemah. Gunakan minimal 6 karakter.';
     case 'auth/too-many-requests':
       return 'Terlalu banyak percobaan. Tunggu beberapa menit sebelum mencoba lagi.';
+    case 'auth/unauthorized-domain':
+      return host
+        ? `Domain "${host}" belum diizinkan di Firebase Authentication. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains, atau buka aplikasi melalui domain resmi (penyetansuperapp.vercel.app).`
+        : 'Domain ini belum diizinkan di Firebase Console → Authentication → Settings → Authorized domains.';
     case 'auth/network-request-failed':
       return 'Koneksi ke server login terputus atau terblokir (auth/network-request-failed). Pastikan internet stabil, nonaktifkan VPN/AdBlocker/ekstensi privasi, atau coba ganti jaringan/DNS (mis. hotspot HP).';
     case 'auth/operation-not-allowed':
-      return 'Login Email & Password belum diaktifkan di Firebase Console (Authentication → Sign-in method → Email/Password).';
+      return 'Metode login ini belum diaktifkan di Firebase Console (Authentication → Sign-in method).';
+    case 'auth/operation-not-supported-in-this-environment':
+    case 'auth/web-storage-unsupported':
+      return 'Browser atau mode privasi saat ini membatasi penyimpanan sesi login. Izinkan cookies/storage atau buka di jendela browser biasa.';
+    case 'auth/app-not-authorized':
+    case 'auth/invalid-api-key':
+      return `Konfigurasi Firebase Authentication tidak valid (${code}). Hubungi administrator.`;
+    case 'auth/internal-error':
+      return 'Terjadi kesalahan internal dari server login Firebase (auth/internal-error). Coba muat ulang halaman atau masuk lewat domain resmi.';
     case 'auth/popup-closed-by-user':
       return 'Jendela login Google ditutup sebelum proses selesai. Jika Anda membukanya dari preview AI Studio atau terhalang pemblokir pop-up, buka aplikasi di tab baru lalu coba lagi.';
     case 'auth/cancelled-popup-request':
@@ -102,7 +118,9 @@ function getFirebaseAuthErrorMessage(err: unknown): string {
     case 'auth/user-disabled':
       return 'Akun ini sedang dinonaktifkan. Hubungi administrator operasional.';
     default:
-      return 'Terjadi kendala saat autentikasi. Silakan coba lagi.';
+      return code
+        ? `Terjadi kendala saat autentikasi (${code}). Silakan coba lagi.`
+        : 'Terjadi kendala saat autentikasi. Silakan coba lagi.';
   }
 }
 
@@ -110,6 +128,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   pendingVerificationUser = null,
   deniedUser = null,
   accessErrorMsg = null,
+  isQuotaError = false,
   onVerifiedRefresh,
   onRetryAccessCheck,
   onClearCachedAndSignOut,
@@ -551,7 +570,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
 
               <div className="space-y-2">
                 <h2 className="text-xl font-bold tracking-tight text-slate-900">
-                  Verifikasi Akses Tertunda
+                  {isQuotaError
+                    ? 'Batas Kuota Harian Database Tercapai'
+                    : 'Verifikasi Akses Tertunda'}
                 </h2>
                 <p className="text-sm text-slate-600 leading-relaxed">
                   {accessErrorMsg}
@@ -559,6 +580,18 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               </div>
 
               <div className="space-y-2.5 pt-1">
+                {isQuotaError && (
+                  <a
+                    href={FIREBASE_CONSOLE_UPGRADE_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="w-full min-h-[44px] px-4 py-2.5 rounded-lg bg-[#1e293b] hover:bg-slate-800 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <ExternalLink className="w-4 h-4 shrink-0" />
+                    <span>Kelola / Upgrade Kuota Firebase</span>
+                  </a>
+                )}
+
                 {onRetryAccessCheck && (
                   <button
                     type="button"

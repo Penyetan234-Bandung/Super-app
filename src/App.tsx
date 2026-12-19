@@ -25,10 +25,12 @@ import {
   ScanLine,
   Search,
   ShieldCheck,
+  Sparkles,
   Tags,
   Users,
   UtensilsCrossed,
   WifiOff,
+  Wrench,
   X,
 } from 'lucide-react';
 import { AllowedAccountsManager } from './components/AllowedAccountsManager';
@@ -59,6 +61,14 @@ import {
   exportHppSayuranToExcel,
 } from './components/HppSayuran';
 import { MonthlyMonitoring } from './components/MonthlyMonitoring';
+import {
+  MonitoringKebersihan,
+  exportMonitoringKebersihanToExcel,
+} from './components/MonitoringKebersihan';
+import {
+  MonitoringPeralatan,
+  exportMonitoringPeralatanToExcel,
+} from './components/MonitoringPeralatan';
 import {
   MonitoringStok,
   exportMonitoringStokToExcel,
@@ -102,6 +112,8 @@ import {
 import { LoginScreen } from './components/LoginScreen';
 import { createDefaultKaryawanAndRusakData } from './data/karyawanCatalog';
 import { createDefaultMatangSambalMonthData } from './data/matangSambalCatalog';
+import { createEmptyKebersihanMonthData } from './data/monitoringKebersihanCatalog';
+import { createEmptyPeralatanMonthData } from './data/monitoringPeralatanCatalog';
 import { createDefaultStockMonitoringMonthData } from './data/monitoringStokCatalog';
 import {
   createDefaultPimpinanPayrollMonth,
@@ -112,14 +124,23 @@ import {
   compactDailySheet,
   expandCompactSheet,
 } from './data/spreadsheetImport';
-import { auth, isFirestoreOfflineError } from './lib/firebase';
+import {
+  auth,
+  isFirestoreOfflineError,
+  isFirestoreQuotaError,
+} from './lib/firebase';
 import {
   WorkspaceConfigId,
   checkAccountAccess,
+  loadKaryawanWorkspace,
   loadKasirWorkspace,
+  loadMonitoringKebersihanStore,
+  loadMonitoringPeralatanStore,
   loadOrSeedPimpinanPayrollStore,
   loadOrSeedWorkspace,
   saveConfigToFirestore,
+  saveMonitoringKebersihanMonthToFirestore,
+  saveMonitoringPeralatanMonthToFirestore,
   saveMonthToFirestore,
   savePimpinanPayrollMonthToFirestore,
   saveSharedBelanjaMonthToFirestore,
@@ -138,6 +159,10 @@ import {
   KaryawanAndRusakStore,
   MatangSambalMonthData,
   MatangSambalStore,
+  MonitoringKebersihanMonthData,
+  MonitoringKebersihanStore,
+  MonitoringPeralatanMonthData,
+  MonitoringPeralatanStore,
   MonthlyItemStockMeta,
   MonthlyStockStore,
   NaskotPackage,
@@ -465,6 +490,20 @@ const NAV_ITEMS: Array<{
     Icon: Layers,
   },
   {
+    id: 'monitoring_peralatan',
+    group: 'stok',
+    label: 'Monitoring Peralatan',
+    breadcrumb: 'Monitoring Peralatan (Shift 1 & 2)',
+    Icon: Wrench,
+  },
+  {
+    id: 'monitoring_kebersihan',
+    group: 'stok',
+    label: 'Monitoring Kebersihan',
+    breadcrumb: 'Monitoring Kebersihan (Shift 1 & 2)',
+    Icon: Sparkles,
+  },
+  {
     id: 'rusak_karyawan',
     group: 'stok',
     label: 'Rusak & Karyawan',
@@ -539,6 +578,7 @@ export default function App() {
   const [accessStatus, setAccessStatus] = useState<AccessStatus>('idle');
   const [accessRole, setAccessRole] = useState<AccessRole>('user');
   const [accessErrorMsg, setAccessErrorMsg] = useState<string | null>(null);
+  const [accessIsQuotaError, setAccessIsQuotaError] = useState(false);
   const [accessCheckTick, setAccessCheckTick] = useState(0);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [cloudOffline, setCloudOffline] = useState(false);
@@ -618,6 +658,27 @@ export default function App() {
   pimpinanStoreRef.current = pimpinanPayrollStore;
   const [kasirRefreshing, setKasirRefreshing] = useState(false);
 
+  const [peralatanStore, setPeralatanStore] =
+    useState<MonitoringPeralatanStore>({});
+  const [kebersihanStore, setKebersihanStore] =
+    useState<MonitoringKebersihanStore>({});
+  const [monitoringMonthKey, setMonitoringMonthKey] = useState<string>(() =>
+    getTodayISO().slice(0, 7)
+  );
+  const [monitoringRefreshing, setMonitoringRefreshing] = useState(false);
+  const [monitoringSaving, setMonitoringSaving] = useState(false);
+  const existingPeralatanDocsRef = useRef<Set<string>>(new Set());
+  const existingKebersihanDocsRef = useRef<Set<string>>(new Set());
+  const monitoringLoadedRef = useRef(false);
+  const dirtyPeralatanMonthsRef = useRef<Set<string>>(new Set());
+  const dirtyKebersihanMonthsRef = useRef<Set<string>>(new Set());
+  const peralatanSyncTimerRef = useRef<number | null>(null);
+  const kebersihanSyncTimerRef = useRef<number | null>(null);
+  const peralatanStoreRef = useRef<MonitoringPeralatanStore>(peralatanStore);
+  peralatanStoreRef.current = peralatanStore;
+  const kebersihanStoreRef = useRef<MonitoringKebersihanStore>(kebersihanStore);
+  kebersihanStoreRef.current = kebersihanStore;
+
   const stateRef = useRef({
     sheets,
     monthlyStockStore,
@@ -662,6 +723,12 @@ export default function App() {
         dirtyConfigsRef.current = new Set();
         existingPimpinanDocsRef.current = new Set();
         dirtyPimpinanMonthsRef.current = new Set();
+        existingPeralatanDocsRef.current = new Set();
+        existingKebersihanDocsRef.current = new Set();
+        monitoringLoadedRef.current = false;
+        dirtyPeralatanMonthsRef.current = new Set();
+        dirtyKebersihanMonthsRef.current = new Set();
+        setAccessIsQuotaError(false);
       }
     });
     return unsubscribe;
@@ -679,17 +746,33 @@ export default function App() {
       window.clearTimeout(pimpinanSyncTimerRef.current);
       pimpinanSyncTimerRef.current = null;
     }
+    if (peralatanSyncTimerRef.current !== null) {
+      window.clearTimeout(peralatanSyncTimerRef.current);
+      peralatanSyncTimerRef.current = null;
+    }
+    if (kebersihanSyncTimerRef.current !== null) {
+      window.clearTimeout(kebersihanSyncTimerRef.current);
+      kebersihanSyncTimerRef.current = null;
+    }
     isCloudHydratedRef.current = false;
     dirtyMonthsRef.current.clear();
     dirtyConfigsRef.current.clear();
     dirtyPimpinanMonthsRef.current.clear();
+    dirtyPeralatanMonthsRef.current.clear();
+    dirtyKebersihanMonthsRef.current.clear();
     existingSharedDocsRef.current = new Set();
     existingPimpinanDocsRef.current = new Set();
+    existingPeralatanDocsRef.current = new Set();
+    existingKebersihanDocsRef.current = new Set();
+    monitoringLoadedRef.current = false;
     setPimpinanPayrollStore({});
+    setPeralatanStore({});
+    setKebersihanStore({});
     clearOperationalLocalStorage();
     setAccessStatus('idle');
     setAccessRole('user');
     setAccessErrorMsg(null);
+    setAccessIsQuotaError(false);
     setCloudOffline(false);
     setActiveTab('home');
     await signOut(auth);
@@ -713,6 +796,7 @@ export default function App() {
     let cancelled = false;
     setAccessStatus('checking');
     setAccessErrorMsg(null);
+    setAccessIsQuotaError(false);
 
     checkAccountAccess(user)
       .then((res) => {
@@ -734,10 +818,25 @@ export default function App() {
         setPimpinanPayrollStore({});
         setAccessRole('user');
         setAccessStatus('error');
+        const quotaHit = isFirestoreQuotaError(err);
+        setAccessIsQuotaError(quotaHit);
+        let detail = '';
+        if (err instanceof Error && err.message) {
+          try {
+            const parsed = JSON.parse(err.message) as { error?: string };
+            detail = typeof parsed.error === 'string' ? parsed.error : err.message;
+          } catch {
+            detail = err.message;
+          }
+        }
         setAccessErrorMsg(
-          isFirestoreOfflineError(err)
-            ? 'Server database belum merespons saat memverifikasi izin akun Anda. Periksa koneksi internet lalu coba lagi.'
-            : 'Gagal memverifikasi hak akses akun Anda. Silakan coba lagi.'
+          quotaHit
+            ? 'Kuota harian database Firestore telah habis (batas free tier). Kuota direset otomatis setiap hari tengah malam waktu Pacific (±15.00 WIB). Anda bisa menunggu reset harian atau mengaktifkan billing pada proyek Firebase melalui tombol di bawah.'
+            : isFirestoreOfflineError(err)
+              ? 'Server database belum merespons saat memverifikasi izin akun Anda. Periksa koneksi internet lalu coba lagi.'
+              : detail
+                ? `Gagal memverifikasi hak akses akun Anda (${detail.slice(0, 120)}). Silakan coba lagi.`
+                : 'Gagal memverifikasi hak akses akun Anda. Silakan coba lagi.'
         );
       });
 
@@ -758,6 +857,13 @@ export default function App() {
   useEffect(() => {
     if (accessRole === 'kasir' && activeTab !== 'input') {
       setActiveTab('input');
+    }
+    if (
+      accessRole === 'karyawan' &&
+      activeTab !== 'monitoring_peralatan' &&
+      activeTab !== 'monitoring_kebersihan'
+    ) {
+      setActiveTab('monitoring_kebersihan');
     }
     if (
       accessRole !== 'pimpinan' &&
@@ -823,12 +929,51 @@ export default function App() {
       };
     }
 
+    if (accessRole === 'karyawan') {
+      loadKaryawanWorkspace(user)
+        .then((karyawanLoaded) => {
+          if (cancelled) return;
+          existingMonthDocsRef.current = new Set();
+          existingConfigDocsRef.current = new Set();
+          existingSharedDocsRef.current = new Set();
+          existingPimpinanDocsRef.current = new Set();
+          existingPeralatanDocsRef.current = karyawanLoaded.peralatanExistingDocs;
+          existingKebersihanDocsRef.current = karyawanLoaded.kebersihanExistingDocs;
+          monitoringLoadedRef.current = true;
+          setPimpinanPayrollStore({});
+          setPeralatanStore(karyawanLoaded.peralatanStore);
+          setKebersihanStore(karyawanLoaded.kebersihanStore);
+          setActiveTab((prev) =>
+            prev === 'monitoring_peralatan' || prev === 'monitoring_kebersihan'
+              ? prev
+              : 'monitoring_kebersihan'
+          );
+          isCloudHydratedRef.current = true;
+          setCloudOffline(false);
+          setWorkspaceLoading(false);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setWorkspaceLoading(false);
+          if (isFirestoreOfflineError(err)) {
+            setCloudOffline(true);
+            return;
+          }
+          setAsyncError(err instanceof Error ? err : new Error(String(err)));
+        });
+
+      return () => {
+        cancelled = true;
+      };
+    }
+
     const workspacePromise = loadOrSeedWorkspace(user, accessRole);
     const pimpinanPromise =
       accessRole === 'pimpinan'
         ? loadOrSeedPimpinanPayrollStore(user)
         : Promise.resolve(null);
 
+    // Lazy-load monitoring_peralatan & monitoring_kebersihan only when those tabs are opened
     Promise.all([workspacePromise, pimpinanPromise])
       .then(([loaded, pimpinanLoaded]) => {
         if (cancelled) return;
@@ -949,6 +1094,9 @@ export default function App() {
 
       const snap = stateRef.current;
       try {
+        if (accessRole === 'karyawan') {
+          return;
+        }
         if (accessRole === 'kasir') {
           if (!user) return;
           for (const mk of monthsToSave) {
@@ -1031,6 +1179,161 @@ export default function App() {
       }
     }, 1500);
   }, [uid, user, accessRole]);
+
+  const schedulePeralatanSync = useCallback(() => {
+    if (!user || accessRole === 'kasir' || !isCloudHydratedRef.current) return;
+    if (peralatanSyncTimerRef.current !== null) {
+      window.clearTimeout(peralatanSyncTimerRef.current);
+    }
+    setMonitoringSaving(true);
+    peralatanSyncTimerRef.current = window.setTimeout(async () => {
+      peralatanSyncTimerRef.current = null;
+      const monthsToSave = Array.from(dirtyPeralatanMonthsRef.current);
+      dirtyPeralatanMonthsRef.current.clear();
+      const storeSnap = peralatanStoreRef.current;
+      try {
+        for (const mk of monthsToSave) {
+          const data = storeSnap[mk];
+          if (!data) continue;
+          await saveMonitoringPeralatanMonthToFirestore(
+            user,
+            accessRole,
+            data,
+            existingPeralatanDocsRef.current
+          );
+        }
+        setCloudOffline(false);
+      } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          for (const mk of monthsToSave) {
+            dirtyPeralatanMonthsRef.current.add(mk);
+          }
+          setCloudOffline(true);
+          return;
+        }
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        setMonitoringSaving(false);
+      }
+    }, 1500);
+  }, [user, accessRole]);
+
+  const scheduleKebersihanSync = useCallback(() => {
+    if (!user || accessRole === 'kasir' || !isCloudHydratedRef.current) return;
+    if (kebersihanSyncTimerRef.current !== null) {
+      window.clearTimeout(kebersihanSyncTimerRef.current);
+    }
+    setMonitoringSaving(true);
+    kebersihanSyncTimerRef.current = window.setTimeout(async () => {
+      kebersihanSyncTimerRef.current = null;
+      const monthsToSave = Array.from(dirtyKebersihanMonthsRef.current);
+      dirtyKebersihanMonthsRef.current.clear();
+      const storeSnap = kebersihanStoreRef.current;
+      try {
+        for (const mk of monthsToSave) {
+          const data = storeSnap[mk];
+          if (!data) continue;
+          await saveMonitoringKebersihanMonthToFirestore(
+            user,
+            accessRole,
+            data,
+            existingKebersihanDocsRef.current
+          );
+        }
+        setCloudOffline(false);
+      } catch (err) {
+        if (isFirestoreOfflineError(err)) {
+          for (const mk of monthsToSave) {
+            dirtyKebersihanMonthsRef.current.add(mk);
+          }
+          setCloudOffline(true);
+          return;
+        }
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      } finally {
+        setMonitoringSaving(false);
+      }
+    }, 1500);
+  }, [user, accessRole]);
+
+  const handleUpdatePeralatanMonth = useCallback(
+    (next: MonitoringPeralatanMonthData) => {
+      setPeralatanStore((prev) => ({
+        ...prev,
+        [next.monthKey]: next,
+      }));
+      dirtyPeralatanMonthsRef.current.add(next.monthKey);
+      schedulePeralatanSync();
+    },
+    [schedulePeralatanSync]
+  );
+
+  const handleUpdateKebersihanMonth = useCallback(
+    (next: MonitoringKebersihanMonthData) => {
+      setKebersihanStore((prev) => ({
+        ...prev,
+        [next.monthKey]: next,
+      }));
+      dirtyKebersihanMonthsRef.current.add(next.monthKey);
+      scheduleKebersihanSync();
+    },
+    [scheduleKebersihanSync]
+  );
+
+  const handleRefreshMonitoring = useCallback(async () => {
+    if (!user || accessRole === 'kasir') return;
+    setMonitoringRefreshing(true);
+    try {
+      const [peralatanLoaded, kebersihanLoaded] = await Promise.all([
+        loadMonitoringPeralatanStore(user),
+        loadMonitoringKebersihanStore(user),
+      ]);
+      existingPeralatanDocsRef.current = peralatanLoaded.existingDocs;
+      existingKebersihanDocsRef.current = kebersihanLoaded.existingDocs;
+      monitoringLoadedRef.current = true;
+      setPeralatanStore(peralatanLoaded.store);
+      setKebersihanStore(kebersihanLoaded.store);
+      setCloudOffline(false);
+    } catch (err) {
+      if (isFirestoreOfflineError(err)) {
+        setCloudOffline(true);
+      } else {
+        setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      }
+    } finally {
+      setMonitoringRefreshing(false);
+    }
+  }, [user, accessRole]);
+
+  useEffect(() => {
+    if (
+      !user ||
+      accessStatus !== 'allowed' ||
+      accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
+      monitoringLoadedRef.current ||
+      (activeTab !== 'monitoring_peralatan' &&
+        activeTab !== 'monitoring_kebersihan')
+    ) {
+      return;
+    }
+    monitoringLoadedRef.current = true;
+    void handleRefreshMonitoring();
+  }, [user, accessStatus, accessRole, activeTab, handleRefreshMonitoring]);
+
+  const activePeralatanMonthData = useMemo(
+    () =>
+      peralatanStore[monitoringMonthKey] ??
+      createEmptyPeralatanMonthData(monitoringMonthKey),
+    [peralatanStore, monitoringMonthKey]
+  );
+
+  const activeKebersihanMonthData = useMemo(
+    () =>
+      kebersihanStore[monitoringMonthKey] ??
+      createEmptyKebersihanMonthData(monitoringMonthKey),
+    [kebersihanStore, monitoringMonthKey]
+  );
 
   const schedulePimpinanSync = useCallback(() => {
     if (
@@ -1227,7 +1530,12 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (accessStatus !== 'allowed' || !isCloudHydratedRef.current) return;
+    if (
+      accessStatus !== 'allowed' ||
+      accessRole === 'karyawan' ||
+      !isCloudHydratedRef.current
+    )
+      return;
     try {
       localStorage.setItem(
         STORAGE_KEY,
@@ -1237,12 +1545,13 @@ export default function App() {
     } catch {
       // Ignore storage quota errors
     }
-  }, [sheets, activeSheetId, accessStatus]);
+  }, [sheets, activeSheetId, accessStatus, accessRole]);
 
   useEffect(() => {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1260,6 +1569,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1299,6 +1609,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1316,6 +1627,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1333,6 +1645,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1347,6 +1660,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1361,6 +1675,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1375,6 +1690,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -1418,6 +1734,7 @@ export default function App() {
     if (
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
+      accessRole === 'karyawan' ||
       !isCloudHydratedRef.current
     )
       return;
@@ -2002,6 +2319,10 @@ export default function App() {
         hppLaukData,
         hppSayuranRecipes
       );
+    } else if (activeTab === 'monitoring_peralatan') {
+      exportMonitoringPeralatanToExcel(activePeralatanMonthData);
+    } else if (activeTab === 'monitoring_kebersihan') {
+      exportMonitoringKebersihanToExcel(activeKebersihanMonthData);
     } else if (activeTab === 'pimpinan_gaji' && accessRole === 'pimpinan') {
       exportPimpinanPayrollToExcel(activePimpinanMonthData);
     } else {
@@ -2142,6 +2463,11 @@ export default function App() {
           user && user.emailVerified && accessStatus === 'error'
             ? accessErrorMsg
             : null
+        }
+        isQuotaError={
+          user && user.emailVerified && accessStatus === 'error'
+            ? accessIsQuotaError
+            : false
         }
         onVerifiedRefresh={handleVerifiedRefresh}
         onRetryAccessCheck={() => setAccessCheckTick((t) => t + 1)}
@@ -2550,6 +2876,160 @@ export default function App() {
               </div>
             </div>
           </div>
+        </main>
+      </div>
+    );
+  }
+
+  if (accessRole === 'karyawan') {
+    const karyawanActorLabel = user.displayName || user.email || 'Karyawan';
+    return (
+      <div className="min-h-screen w-full max-w-full overflow-x-clip bg-[#e8eef5] text-slate-900 flex flex-col">
+        {/* Top Bar Khusus Karyawan (Halaman Lain Terkunci) */}
+        <header className="no-print sticky top-0 z-30 bg-white/95 backdrop-blur border-b border-slate-300/80 shadow-[0_1px_2px_rgba(15,23,42,0.05)] px-3 sm:px-5 lg:px-6">
+          <div className="h-14 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[#0f172a] text-white flex items-center justify-center shrink-0">
+                <Sparkles className="w-4 h-4 text-emerald-300" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-bold text-slate-900 truncate">
+                    Penyetan 234
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-800 border border-emerald-200 text-[10px] font-bold uppercase tracking-wide shrink-0">
+                    Karyawan
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 truncate hidden sm:block">
+                  Monitoring Kebersihan &amp; Monitoring Peralatan (Shift 1 &amp; 2)
+                </p>
+              </div>
+            </div>
+
+            <div className="hidden md:flex items-center gap-1 bg-slate-100 border border-slate-200 rounded-lg p-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActiveTab('monitoring_kebersihan')}
+                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
+                  activeTab === 'monitoring_kebersihan'
+                    ? 'bg-teal-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Monitoring Kebersihan</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('monitoring_peralatan')}
+                className={`inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-md text-xs font-bold transition-colors whitespace-nowrap ${
+                  activeTab === 'monitoring_peralatan'
+                    ? 'bg-teal-700 text-white'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>Monitoring Peralatan</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton compact />
+
+              <div className="hidden lg:flex flex-col items-end px-2 border-l border-slate-200">
+                <span className="text-xs font-semibold text-slate-800 max-w-[160px] truncate">
+                  {karyawanActorLabel}
+                </span>
+                <span className="text-[10px] text-slate-500 max-w-[160px] truncate">
+                  {user.email}
+                </span>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleSignOut()}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[36px] px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Keluar</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Mobile Page Switcher */}
+          <div className="md:hidden grid grid-cols-2 gap-1.5 pb-2.5">
+            <button
+              type="button"
+              onClick={() => setActiveTab('monitoring_kebersihan')}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2 rounded-lg text-xs font-bold transition-colors ${
+                activeTab === 'monitoring_kebersihan'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Kebersihan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('monitoring_peralatan')}
+              className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-2 rounded-lg text-xs font-bold transition-colors ${
+                activeTab === 'monitoring_peralatan'
+                  ? 'bg-teal-700 text-white'
+                  : 'bg-slate-100 text-slate-700'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>Peralatan</span>
+            </button>
+          </div>
+        </header>
+
+        <main className="no-print flex-1 min-w-0 p-3 sm:p-4 lg:p-6 max-w-[1440px] w-full mx-auto space-y-4">
+          {cloudOffline && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-amber-900">
+              <div className="flex items-start sm:items-center gap-2.5">
+                <WifiOff className="w-4 h-4 text-amber-700 shrink-0 mt-0.5 sm:mt-0" />
+                <p className="text-xs leading-relaxed">
+                  <span className="font-semibold">Koneksi Cloud Tertunda:</span>{' '}
+                  Perubahan monitoring akan disinkronkan otomatis saat koneksi stabil.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRetryCloudSync}
+                className="inline-flex items-center justify-center gap-1.5 min-h-[34px] px-3 py-1.5 text-xs font-semibold text-amber-900 bg-white border border-amber-300 hover:bg-amber-100 rounded-lg transition-colors whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Sambungkan Ulang</span>
+              </button>
+            </div>
+          )}
+
+          {activeTab === 'monitoring_peralatan' ? (
+            <MonitoringPeralatan
+              monthKey={monitoringMonthKey}
+              onChangeMonth={setMonitoringMonthKey}
+              monthData={activePeralatanMonthData}
+              onUpdateMonthData={handleUpdatePeralatanMonth}
+              actorName={karyawanActorLabel}
+              onRefresh={() => void handleRefreshMonitoring()}
+              refreshing={monitoringRefreshing}
+              saving={monitoringSaving}
+            />
+          ) : (
+            <MonitoringKebersihan
+              monthKey={monitoringMonthKey}
+              onChangeMonth={setMonitoringMonthKey}
+              monthData={activeKebersihanMonthData}
+              onUpdateMonthData={handleUpdateKebersihanMonth}
+              actorName={karyawanActorLabel}
+              onRefresh={() => void handleRefreshMonitoring()}
+              refreshing={monitoringRefreshing}
+              saving={monitoringSaving}
+            />
+          )}
         </main>
       </div>
     );
@@ -3311,6 +3791,32 @@ export default function App() {
               monthData={activeMonitoringStokData}
               prevMonthData={prevMonitoringStokData}
               onUpdateMonthData={handleUpdateMonitoringStokData}
+            />
+          )}
+
+          {activeTab === 'monitoring_peralatan' && (
+            <MonitoringPeralatan
+              monthKey={monitoringMonthKey}
+              onChangeMonth={setMonitoringMonthKey}
+              monthData={activePeralatanMonthData}
+              onUpdateMonthData={handleUpdatePeralatanMonth}
+              actorName={user.displayName || user.email || 'Admin'}
+              onRefresh={() => void handleRefreshMonitoring()}
+              refreshing={monitoringRefreshing}
+              saving={monitoringSaving}
+            />
+          )}
+
+          {activeTab === 'monitoring_kebersihan' && (
+            <MonitoringKebersihan
+              monthKey={monitoringMonthKey}
+              onChangeMonth={setMonitoringMonthKey}
+              monthData={activeKebersihanMonthData}
+              onUpdateMonthData={handleUpdateKebersihanMonth}
+              actorName={user.displayName || user.email || 'Admin'}
+              onRefresh={() => void handleRefreshMonitoring()}
+              refreshing={monitoringRefreshing}
+              saving={monitoringSaving}
             />
           )}
 

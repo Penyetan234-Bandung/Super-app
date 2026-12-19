@@ -1,20 +1,13 @@
-import type { IncomingMessage, ServerResponse } from 'node:http';
-import { processRfidAbsensiRequest } from '../../server/absensiHandler.mjs';
-
-interface VercelLikeRequest extends IncomingMessage {
-  body?: unknown;
-}
-
-interface VercelLikeResponse extends ServerResponse {
-  status?: (code: number) => VercelLikeResponse;
-  json?: (payload: unknown) => void;
-}
-
-async function readRawRequestBody(req: IncomingMessage): Promise<string> {
+/**
+ * @param {import('node:http').IncomingMessage} req
+ * @returns {Promise<string>}
+ */
+async function readRawRequestBody(req) {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
+    /** @type {Buffer[]} */
+    const chunks = [];
     let totalBytes = 0;
-    req.on('data', (chunk: Buffer | string) => {
+    req.on('data', (chunk) => {
       const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
       totalBytes += buf.length;
       if (totalBytes > 16384) {
@@ -28,12 +21,13 @@ async function readRawRequestBody(req: IncomingMessage): Promise<string> {
   });
 }
 
-function sendJsonResponse(
-  res: VercelLikeResponse,
-  statusCode: number,
-  body: Record<string, unknown>
-): void {
-  if (typeof res.status === 'function') {
+/**
+ * @param {any} res
+ * @param {number} statusCode
+ * @param {Record<string, unknown>} body
+ */
+function sendJsonResponse(res, statusCode, body) {
+  if (typeof res?.status === 'function') {
     const statusTarget = res.status(statusCode);
     if (typeof statusTarget?.json === 'function') {
       statusTarget.json(body);
@@ -45,12 +39,13 @@ function sendJsonResponse(
   res.end(JSON.stringify(body));
 }
 
-export default async function handler(
-  req: VercelLikeRequest,
-  res: VercelLikeResponse
-): Promise<void> {
+/**
+ * @param {any} req
+ * @param {any} res
+ */
+export default async function handler(req, res) {
   try {
-    let rawBody: string | undefined;
+    let rawBody;
     if (req.body === undefined && req.method === 'POST') {
       try {
         rawBody = await readRawRequestBody(req);
@@ -60,6 +55,7 @@ export default async function handler(
       }
     }
 
+    const { processRfidAbsensiRequest } = await import('../_lib/absensiHandler.mjs');
     const result = await processRfidAbsensiRequest({
       method: req.method,
       body: req.body,

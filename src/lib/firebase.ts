@@ -218,6 +218,26 @@ export function isFirestoreOfflineError(err: unknown): boolean {
   );
 }
 
+export function isFirestoreQuotaError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  let target = raw;
+  try {
+    const parsed = JSON.parse(raw) as { error?: string };
+    if (parsed && typeof parsed.error === 'string') {
+      target = parsed.error;
+    }
+  } catch {
+    // Use raw message
+  }
+  const lower = target.toLowerCase();
+  return (
+    lower.includes('quota limit exceeded') ||
+    lower.includes('quota exceeded') ||
+    lower.includes('resource-exhausted') ||
+    lower.includes('resource_exhausted')
+  );
+}
+
 let secondaryProvisioningAuth: Auth | null = null;
 
 function getProvisioningAuth(): Auth {

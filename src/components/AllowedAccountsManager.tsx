@@ -37,6 +37,7 @@ function formatRoleLabel(role: AccessRole): string {
   if (role === 'admin') return 'Admin';
   if (role === 'pimpinan') return 'Pimpinan';
   if (role === 'kasir') return 'Kasir';
+  if (role === 'karyawan') return 'Karyawan';
   return 'Operator';
 }
 
@@ -443,6 +444,7 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
             >
               <option value="user">Operator</option>
               <option value="kasir">Kasir</option>
+              <option value="karyawan">Karyawan</option>
               <option value="admin">Admin</option>
               <option value="pimpinan">Pimpinan</option>
             </select>
@@ -452,8 +454,9 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
           <p className="text-[11px] text-slate-500">
             Peran <span className="font-semibold text-slate-700">Kasir</span>{' '}
-            hanya membuka Daftar Belanja Harian untuk cek timbangan &amp;
-            jumlah (halaman lain otomatis disembunyikan).
+            hanya membuka Daftar Belanja Harian. Peran{' '}
+            <span className="font-semibold text-slate-700">Karyawan</span> hanya
+            membuka Monitoring Peralatan &amp; Monitoring Kebersihan.
           </p>
           <button
             type="submit"
@@ -565,6 +568,7 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
                         >
                           <option value="user">Operator</option>
                           <option value="kasir">Kasir</option>
+                          <option value="karyawan">Karyawan</option>
                           <option value="admin">Admin</option>
                           <option value="pimpinan">Pimpinan</option>
                         </select>
@@ -646,7 +650,9 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
                                   ? 'bg-amber-50 text-amber-800 border border-amber-200'
                                   : acc.role === 'kasir'
                                     ? 'bg-sky-50 text-sky-800 border border-sky-200'
-                                    : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                    : acc.role === 'karyawan'
+                                      ? 'bg-emerald-50 text-emerald-800 border border-emerald-200'
+                                      : 'bg-slate-100 text-slate-700 border border-slate-200'
                             }`}
                           >
                             {isRootAdmin
@@ -703,6 +709,7 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
                               >
                                 <option value="user">Operator</option>
                                 <option value="kasir">Kasir</option>
+                                <option value="karyawan">Karyawan</option>
                                 <option value="admin">Admin</option>
                                 <option value="pimpinan">Pimpinan</option>
                               </select>

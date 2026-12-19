@@ -43,8 +43,8 @@ service cloud.firestore {
       return data.active == true
         && data.email == request.auth.token.email.lower()
         && (
-          (data.keys().hasAll(['role']) && data.role in ['user', 'admin', 'pimpinan', 'kasir'] && data.role == targetRole) ||
-          ((!data.keys().hasAll(['role']) || !(data.role in ['user', 'admin', 'pimpinan', 'kasir'])) && targetRole == 'user')
+          (data.keys().hasAll(['role']) && data.role in ['user', 'admin', 'pimpinan', 'kasir', 'karyawan'] && data.role == targetRole) ||
+          ((!data.keys().hasAll(['role']) || !(data.role in ['user', 'admin', 'pimpinan', 'kasir', 'karyawan'])) && targetRole == 'user')
         );
     }
 
@@ -83,6 +83,10 @@ service cloud.firestore {
       return allowedAccountRoleMatches('kasir');
     }
 
+    function isKaryawan() {
+      return allowedAccountRoleMatches('karyawan');
+    }
+
     function isApprovedUser() {
       return isAdmin() || hasAllowedAccountRecord();
     }
@@ -98,7 +102,7 @@ service cloud.firestore {
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId
         && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
         && data.displayName is string && data.displayName.size() <= 120
-        && data.role in ['user', 'admin', 'pimpinan', 'kasir']
+        && data.role in ['user', 'admin', 'pimpinan', 'kasir', 'karyawan']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -167,7 +171,7 @@ service cloud.firestore {
         && emailToAccountId(data.email) == accountId
         && data.label is string
         && data.label.size() <= 120
-        && data.role in ['user', 'admin', 'pimpinan', 'kasir']
+        && data.role in ['user', 'admin', 'pimpinan', 'kasir', 'karyawan']
         && data.active is bool
         && data.addedBy is string
         && data.addedBy.size() >= 1
@@ -197,7 +201,7 @@ service cloud.firestore {
         && data.updatedByEmail is string
         && data.updatedByEmail.size() >= 3
         && data.updatedByEmail.size() <= 254
-        && data.updatedByRole in ['user', 'admin', 'pimpinan', 'kasir']
+        && data.updatedByRole in ['user', 'admin', 'pimpinan', 'kasir', 'karyawan']
         && data.sheets is list
         && data.sheets.size() <= 35
         && (
@@ -356,6 +360,59 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidMonitoringPeralatanMonth(data, monthId) {
+      return data.keys().hasAll([
+          'monthKey', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'daily', 'monthly', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'monthKey', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'daily', 'monthly', 'createdAt', 'updatedAt'
+        ])
+        && data.monthKey is string
+        && data.monthKey.size() == 7
+        && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.monthKey == monthId
+        && data.updatedByUid is string
+        && data.updatedByUid.size() >= 1
+        && data.updatedByUid.size() <= 128
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByEmail is string
+        && data.updatedByEmail.size() >= 3
+        && data.updatedByEmail.size() <= 254
+        && data.updatedByRole in ['user', 'admin', 'pimpinan', 'kasir', 'karyawan']
+        && data.daily is map
+        && data.monthly is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMonitoringKebersihanMonth(data, monthId) {
+      return data.keys().hasAll([
+          'monthKey', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'areas', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'monthKey', 'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'areas', 'createdAt', 'updatedAt'
+        ])
+        && data.monthKey is string
+        && data.monthKey.size() == 7
+        && data.monthKey.matches('^\\d{4}-\\d{2}$')
+        && data.monthKey == monthId
+        && data.updatedByUid is string
+        && data.updatedByUid.size() >= 1
+        && data.updatedByUid.size() <= 128
+        && data.updatedByUid == request.auth.uid
+        && data.updatedByEmail is string
+        && data.updatedByEmail.size() >= 3
+        && data.updatedByEmail.size() <= 254
+        && data.updatedByRole in ['user', 'admin', 'pimpinan', 'kasir', 'karyawan']
+        && data.areas is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
     match /admins/{adminId} {
       allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
@@ -483,15 +540,59 @@ service cloud.firestore {
       allow delete: if isPimpinan() && isValidId(configId);
     }
 
+    match /monitoring_peralatan/{monthId} {
+      // Accessible to karyawan, operator, pimpinan, and admin (excluded: kasir)
+      allow get: if isValidId(monthId) && isApprovedUser() && !isKasir();
+      allow list: if isApprovedUser() && !isKasir();
+      allow create: if isSignedIn() && isValidId(monthId)
+        && isValidMonitoringPeralatanMonth(incoming(), monthId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedUser() && !isKasir();
+      allow update: if isSignedIn() && isValidId(monthId)
+        && isValidMonitoringPeralatanMonth(incoming(), monthId)
+        && incoming().monthKey == existing().monthKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'daily', 'monthly', 'updatedAt'
+        ])
+        && isApprovedUser() && !isKasir();
+      allow delete: if isAdmin() && isValidId(monthId);
+    }
+
+    match /monitoring_kebersihan/{monthId} {
+      // Accessible to karyawan, operator, pimpinan, and admin (excluded: kasir)
+      allow get: if isValidId(monthId) && isApprovedUser() && !isKasir();
+      allow list: if isApprovedUser() && !isKasir();
+      allow create: if isSignedIn() && isValidId(monthId)
+        && isValidMonitoringKebersihanMonth(incoming(), monthId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedUser() && !isKasir();
+      allow update: if isSignedIn() && isValidId(monthId)
+        && isValidMonitoringKebersihanMonth(incoming(), monthId)
+        && incoming().monthKey == existing().monthKey
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'updatedByUid', 'updatedByEmail', 'updatedByRole',
+          'areas', 'updatedAt'
+        ])
+        && isApprovedUser() && !isKasir();
+      allow delete: if isAdmin() && isValidId(monthId);
+    }
+
     match /shared_belanja/{monthId} {
-      // Shared daily shopping lists accessible to approved operational staff and Kasir
-      allow get: if isValidId(monthId) && isApprovedUser();
-      allow list: if isApprovedUser();
+      // Shared daily shopping lists accessible to approved operational staff and Kasir (excluded: karyawan)
+      allow get: if isValidId(monthId) && isApprovedUser() && !isKaryawan();
+      allow list: if isApprovedUser() && !isKaryawan();
       allow create: if isSignedIn() && isValidId(monthId)
         && isValidSharedBelanjaMonth(incoming(), monthId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isApprovedUser();
+        && isApprovedUser() && !isKaryawan();
       allow update: if isSignedIn() && isValidId(monthId)
         && isValidSharedBelanjaMonth(incoming(), monthId)
         && (!existing().keys().hasAll(['monthKey']) || !(existing().monthKey is string) || existing().monthKey == monthId)
@@ -539,7 +640,7 @@ service cloud.firestore {
             ])
           )
         )
-        && isApprovedUser();
+        && isApprovedUser() && !isKaryawan();
       allow delete: if isAdmin() && isValidId(monthId);
     }
 
@@ -595,17 +696,17 @@ service cloud.firestore {
 
       match /months/{monthId} {
         allow get: if isValidId(userId) && isValidId(monthId)
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if !isKasir()
+        allow list: if !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && (resource.data.ownerId == request.auth.uid || isAdmin());
         allow create: if isSignedIn() && isValidId(userId) && isValidId(monthId)
           && isValidMonthlyWorkspace(incoming(), userId, monthId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && existsAfter(/databases/$(database)/documents/users/$(userId));
         allow update: if isSignedIn() && isValidId(userId) && isValidId(monthId)
@@ -645,28 +746,28 @@ service cloud.firestore {
               ])
             )
           )
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isValidId(userId) && isValidId(monthId)
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
       }
 
       match /configs/{configId} {
         allow get: if isValidId(userId) && isValidId(configId)
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if !isKasir()
+        allow list: if !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && (resource.data.ownerId == request.auth.uid || isAdmin());
         allow create: if isSignedIn() && isValidId(userId) && isValidId(configId)
           && isValidWorkspaceConfig(incoming(), userId, configId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && existsAfter(/databases/$(database)/documents/users/$(userId));
         allow update: if isSignedIn() && isValidId(userId) && isValidId(configId)
@@ -700,11 +801,11 @@ service cloud.firestore {
               ])
             )
           )
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
         allow delete: if isValidId(userId) && isValidId(configId)
-          && !isKasir()
+          && !isKasir() && !isKaryawan()
           && (isOwner(userId) || isAdmin())
           && exists(/databases/$(database)/documents/users/$(userId));
       }

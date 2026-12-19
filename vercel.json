@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "api/**/*.js": {
+      "includeFiles": "api/_lib/**"
+    }
+  },
   "rewrites": [
     {
       "source": "/((?!api/).*)",
