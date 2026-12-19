@@ -76,6 +76,25 @@ async function startServer() {
       },
       appType: 'spa',
     });
+    // Guard Vite 8's client ws.send() against undefined socket when HMR WS is unavailable behind proxy.
+    app.get('/@vite/client', async (_req, res, next) => {
+      try {
+        const transformed = await vite.transformRequest('/@vite/client');
+        if (!transformed?.code) {
+          next();
+          return;
+        }
+        const safeCode = transformed.code.replace(
+          'ws.send(JSON.stringify(data));',
+          'if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));'
+        );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(safeCode);
+      } catch {
+        next();
+      }
+    });
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');

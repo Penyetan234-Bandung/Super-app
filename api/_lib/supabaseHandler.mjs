@@ -79,25 +79,32 @@ function getSupabaseServerConfig() {
     : 1;
 
   if (!rawUrl || !serviceKey || phase === 0) {
-    return { configured: false, url: '', serviceKey: '', phase: 0 };
+    return { configured: false, url: '', serviceKey: '', phase: 0, keyKind: 'missing' };
   }
 
   let parsed;
   try {
     parsed = new URL(rawUrl);
   } catch {
-    return { configured: false, url: '', serviceKey: '', phase: 0 };
+    return { configured: false, url: '', serviceKey: '', phase: 0, keyKind: 'invalid_url' };
   }
 
   if (parsed.protocol !== 'https:' || isDisallowedHost(parsed.hostname)) {
-    return { configured: false, url: '', serviceKey: '', phase: 0 };
+    return { configured: false, url: '', serviceKey: '', phase: 0, keyKind: 'invalid_url' };
   }
+
+  const keyKind = serviceKey.startsWith('sb_publishable_')
+    ? 'publishable_wrong'
+    : serviceKey.startsWith('sb_secret_')
+      ? 'secret'
+      : 'legacy_jwt';
 
   return {
     configured: true,
     url: parsed.origin,
     serviceKey,
     phase,
+    keyKind,
   };
 }
 
@@ -190,35 +197,12 @@ async function verifyFirebaseIdToken(idToken, mainProjectId) {
   return claims;
 }
 
-/**
- * Execute a PostgREST call against the configured Supabase instance.
- * Only server-controlled table names and encoded parameters are passed.
- */
-async function supabaseRest(cfg, method, resourcePath, options = {}) {
-  const { query = '', body, prefer = '' } = options;
-  const url = `${cfg.url}/rest/v1/${resourcePath}${query ? `?${query}` : ''}`;
-  const headers = {
-    apikey: cfg.serviceKey,
-    Accept: 'application/json',
-  };
-  // New opaque Supabase keys (sb_secret_*) must be sent on the apikey header only.
-  // Legacy JWT service_role keys also require Authorization: Bearer.
-  if (!cfg.serviceKey.startsWith('sb_')) {
-    headers.Authorization = `Bearer ${cfg.serviceKey}`;
-  }
-  if (body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (prefer) {
-    headers.Prefer = prefer;
-  }
-
+async function supabaseFetchOnce(url, method, headers, body) {
   const res = await fetch(url, {
     method,
     headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
-
   const text = await res.text();
   let parsed = null;
   if (text) {
@@ -226,6 +210,51 @@ async function supabaseRest(cfg, method, resourcePath, options = {}) {
       parsed = JSON.parse(text);
     } catch {
       parsed = text;
+    }
+  }
+  return { res, parsed };
+}
+
+/**
+ * Execute a PostgREST call against the configured Supabase instance.
+ * Only server-controlled table names and encoded parameters are passed.
+ */
+async function supabaseRest(cfg, method, resourcePath, options = {}) {
+  const { query = '', body, prefer = '' } = options;
+  const url = `${cfg.url}/rest/v1/${resourcePath}${query ? `?${query}` : ''}`;
+  const isOpaqueSb = cfg.serviceKey.startsWith('sb_');
+  const baseHeaders = {
+    apikey: cfg.serviceKey,
+    Accept: 'application/json',
+  };
+  if (!isOpaqueSb) {
+    baseHeaders.Authorization = `Bearer ${cfg.serviceKey}`;
+  }
+  if (body !== undefined) {
+    baseHeaders['Content-Type'] = 'application/json';
+  }
+  if (prefer) {
+    baseHeaders.Prefer = prefer;
+  }
+
+  let { res, parsed } = await supabaseFetchOnce(url, method, baseHeaders, body);
+  const errCode =
+    parsed && typeof parsed === 'object' && 'code' in parsed ? String(parsed.code) : '';
+
+  // Fallback for gateways/proxies where sb_secret_ expects Authorization: Bearer as well.
+  if (
+    !res.ok &&
+    isOpaqueSb &&
+    (res.status === 401 || res.status === 403 || errCode === '42501')
+  ) {
+    const retryHeaders = {
+      ...baseHeaders,
+      Authorization: `Bearer ${cfg.serviceKey}`,
+    };
+    const retryResult = await supabaseFetchOnce(url, method, retryHeaders, body);
+    if (retryResult.res.ok) {
+      res = retryResult.res;
+      parsed = retryResult.parsed;
     }
   }
 
@@ -244,6 +273,39 @@ async function supabaseRest(cfg, method, resourcePath, options = {}) {
   }
 
   return parsed;
+}
+
+async function supabaseCount(cfg, tableName) {
+  const url = `${cfg.url}/rest/v1/${tableName}?select=*`;
+  const isOpaqueSb = cfg.serviceKey.startsWith('sb_');
+  const headers = {
+    apikey: cfg.serviceKey,
+    Accept: 'application/json',
+    Prefer: 'count=exact',
+    Range: '0-0',
+  };
+  if (!isOpaqueSb) {
+    headers.Authorization = `Bearer ${cfg.serviceKey}`;
+  }
+  let res = await fetch(url, { method: 'HEAD', headers });
+  if (!res.ok && res.status !== 206 && isOpaqueSb && (res.status === 401 || res.status === 403)) {
+    const retryRes = await fetch(url, {
+      method: 'HEAD',
+      headers: {
+        ...headers,
+        Authorization: `Bearer ${cfg.serviceKey}`,
+      },
+    });
+    if (retryRes.ok || retryRes.status === 206) {
+      res = retryRes;
+    }
+  }
+  if (!res.ok && res.status !== 206) {
+    return null;
+  }
+  const range = res.headers.get('content-range') || '';
+  const match = /\/(\d+)$/.exec(range);
+  return match ? Number(match[1]) : 0;
 }
 
 async function resolveCallerAccess(cfg, claims) {
@@ -360,6 +422,7 @@ export async function processSupabaseDbRequest({ method, body, rawBody, headers 
         ok: true,
         configured: true,
         phase: cfg.phase,
+        keyKind: cfg.keyKind,
       },
     };
   }
@@ -396,6 +459,7 @@ export async function processSupabaseDbRequest({ method, body, rawBody, headers 
         ok: true,
         configured: cfg.configured,
         phase: cfg.phase,
+        ...(cfg.configured ? { keyKind: cfg.keyKind } : {}),
       },
     };
   }
@@ -407,6 +471,17 @@ export async function processSupabaseDbRequest({ method, body, rawBody, headers 
         ok: false,
         configured: false,
         error: 'Supabase belum dikonfigurasi di environment server.',
+      },
+    };
+  }
+
+  if (cfg.keyKind === 'publishable_wrong') {
+    return {
+      statusCode: 503,
+      body: {
+        ok: false,
+        error:
+          'SUPABASE_SERVICE_ROLE_KEY masih berisi Publishable key (sb_publishable_...). Ganti dengan Secret key (sb_secret_...) di Vercel Environment Variables lalu Redeploy.',
       },
     };
   }
@@ -439,6 +514,43 @@ export async function processSupabaseDbRequest({ method, body, rawBody, headers 
     const data = payload.data && typeof payload.data === 'object' ? payload.data : {};
 
     switch (action) {
+      case 'supabase_stats': {
+        requireRoles(access, ['admin', 'pimpinan']);
+        const tables =
+          access.role === 'admin'
+            ? [
+                'allowed_accounts',
+                'user_profiles',
+                'monitoring_peralatan',
+                'monitoring_kebersihan',
+                'shared_belanja',
+                'workspace_months',
+                'workspace_configs',
+              ]
+            : [
+                'pimpinan_payroll',
+                'pimpinan_rfid_cards',
+                'pimpinan_rfid_logs',
+                'pimpinan_rfid_config',
+              ];
+        const counts = {};
+        await Promise.all(
+          tables.map(async (t) => {
+            counts[t] = await supabaseCount(cfg, t);
+          })
+        );
+        return {
+          statusCode: 200,
+          body: {
+            ok: true,
+            result: {
+              phase: cfg.phase,
+              counts,
+            },
+          },
+        };
+      }
+
       // =======================================================================
       // TAHAP 1: Akun, Profil, Monitoring Peralatan & Monitoring Kebersihan
       // =======================================================================
@@ -853,6 +965,202 @@ export async function processSupabaseDbRequest({ method, body, rawBody, headers 
         }
         await supabaseRest(cfg, 'DELETE', 'pimpinan_rfid_logs', {
           query: `id=eq.${encodeURIComponent(logId)}`,
+        });
+        return { statusCode: 200, body: { ok: true } };
+      }
+
+      // =======================================================================
+      // Backfill Pra-Cutover (Bypass assertPhase khusus role admin/pimpinan)
+      // Memungkinkan data disalin ke Supabase SEBELUM menaikkan PHASE env var.
+      // =======================================================================
+      case 'backfill_shared_belanja': {
+        requireRoles(access, ['admin', 'pimpinan', 'user']);
+        const monthKey = assertMonthKey(data.monthKey);
+        const bodyRow = {
+          month_key: monthKey,
+          sheets: Array.isArray(data.sheets) ? data.sheets.slice(0, 35) : [],
+          updated_by_uid: access.uid,
+          updated_by_email: access.email,
+          updated_by_role: access.role,
+        };
+        if (typeof data.sourceOwnerUid === 'string' && SAFE_ID_RE.test(data.sourceOwnerUid)) {
+          bodyRow.source_owner_uid = data.sourceOwnerUid;
+        }
+        await supabaseRest(cfg, 'POST', 'shared_belanja', {
+          query: 'on_conflict=month_key',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: bodyRow,
+        });
+        return { statusCode: 200, body: { ok: true } };
+      }
+
+      case 'backfill_workspace_month': {
+        requireRoles(access, ['admin', 'pimpinan', 'user']);
+        const monthKey = assertMonthKey(data.monthKey);
+        await supabaseRest(cfg, 'POST', 'workspace_months', {
+          query: 'on_conflict=owner_id,month_key',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: {
+            owner_id: access.uid,
+            month_key: monthKey,
+            sheets: Array.isArray(data.sheets) ? data.sheets.slice(0, 35) : [],
+            monthly_stock:
+              data.monthlyStock && typeof data.monthlyStock === 'object' ? data.monthlyStock : {},
+            matang_sambal: data.matangSambal ?? null,
+            karyawan_rusak: data.karyawanRusak ?? null,
+            monitoring_stok: data.monitoringStok ?? null,
+          },
+        });
+        return { statusCode: 200, body: { ok: true } };
+      }
+
+      case 'backfill_workspace_config': {
+        requireRoles(access, ['admin', 'pimpinan', 'user']);
+        const configType = String(data.configType || '').trim();
+        if (!VALID_CONFIG_TYPES.has(configType)) {
+          return {
+            statusCode: 400,
+            body: { ok: false, error: 'Tipe konfigurasi tidak valid.' },
+          };
+        }
+        await supabaseRest(cfg, 'POST', 'workspace_configs', {
+          query: 'on_conflict=owner_id,config_type',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: {
+            owner_id: access.uid,
+            config_type: configType,
+            data: data.payload && typeof data.payload === 'object' ? data.payload : {},
+          },
+        });
+        return { statusCode: 200, body: { ok: true } };
+      }
+
+      case 'backfill_pimpinan_payroll': {
+        requireRoles(access, ['pimpinan']);
+        const monthKey = assertMonthKey(data.monthKey);
+        await supabaseRest(cfg, 'POST', 'pimpinan_payroll', {
+          query: 'on_conflict=month_key',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: {
+            month_key: monthKey,
+            employees: Array.isArray(data.employees) ? data.employees.slice(0, 100) : [],
+            slip_meta: data.slipMeta && typeof data.slipMeta === 'object' ? data.slipMeta : {},
+            jurnal_settings:
+              data.jurnalSettings && typeof data.jurnalSettings === 'object'
+                ? data.jurnalSettings
+                : {},
+            absensi: data.absensi && typeof data.absensi === 'object' ? data.absensi : {},
+            updated_by_uid: access.uid,
+            updated_by_email: access.email,
+          },
+        });
+        return { statusCode: 200, body: { ok: true } };
+      }
+
+      case 'backfill_rfid_card': {
+        requireRoles(access, ['pimpinan']);
+        const cleanUid = String(data.uid || '')
+          .trim()
+          .toUpperCase()
+          .replace(/[^A-Z0-9_-]/g, '')
+          .slice(0, 64);
+        if (!cleanUid) {
+          return { statusCode: 400, body: { ok: false, error: 'UID kartu RFID tidak valid.' } };
+        }
+        const rawOverride = data.shiftOverride;
+        const shiftOverride =
+          rawOverride === 'Pagi' || rawOverride === 'Siang' || rawOverride === 'Malam'
+            ? rawOverride
+            : 'AUTO';
+        await supabaseRest(cfg, 'POST', 'pimpinan_rfid_cards', {
+          query: 'on_conflict=uid',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: {
+            uid: cleanUid,
+            nama: String(data.nama || cleanUid).trim().slice(0, 120),
+            bagian: String(data.bagian || '').trim().slice(0, 80),
+            keterangan: String(data.keterangan || '').trim().slice(0, 120),
+            jk: String(data.jk || '').trim().slice(0, 20),
+            is_vip: Boolean(data.isVip),
+            active: data.active !== false,
+            shift_override: shiftOverride,
+            employee_id: data.employeeId ? String(data.employeeId).trim().slice(0, 64) : null,
+            last_tap_date_iso:
+              typeof data.lastTapDateISO === 'string' ? data.lastTapDateISO.slice(0, 20) : null,
+            last_tap_time_wib:
+              typeof data.lastTapTimeWIB === 'string' ? data.lastTapTimeWIB.slice(0, 20) : null,
+            last_tap_status:
+              typeof data.lastTapStatus === 'string' ? data.lastTapStatus.slice(0, 20) : null,
+            total_taps: typeof data.totalTaps === 'number' ? Math.max(0, Math.round(data.totalTaps)) : 0,
+          },
+        });
+        return { statusCode: 200, body: { ok: true } };
+      }
+
+      case 'backfill_rfid_logs_batch': {
+        requireRoles(access, ['pimpinan']);
+        const rawRows = Array.isArray(data.rows) ? data.rows.slice(0, 100) : [];
+        const cleanRows = [];
+        for (const r of rawRows) {
+          if (!r || typeof r !== 'object') continue;
+          const id = String(r.id || '').trim();
+          const uid = String(r.uid || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 64);
+          const mk = String(r.monthKey || '').trim();
+          if (!SAFE_ID_RE.test(id) || !uid || !MONTH_KEY_RE.test(mk)) continue;
+          const shift =
+            r.shift === 'Pagi' || r.shift === 'Siang' || r.shift === 'Malam' || r.shift === 'Non'
+              ? r.shift
+              : 'Non';
+          const tapType = r.tapType === 'PULANG' ? 'PULANG' : 'MASUK';
+          const status =
+            r.status === 'ONTIME' || r.status === 'TERLAMBAT' || r.status === 'VIP' || r.status === 'PULANG'
+              ? r.status
+              : 'ONTIME';
+          cleanRows.push({
+            id,
+            uid,
+            nama: String(r.nama || '-').trim().slice(0, 120),
+            bagian: String(r.bagian || '').trim().slice(0, 80),
+            keterangan: String(r.keterangan || '').trim().slice(0, 120),
+            jk: String(r.jk || '').trim().slice(0, 20),
+            date_iso: String(r.dateISO || '').trim().slice(0, 20),
+            month_key: mk,
+            time_wib: String(r.timeWIB || '00:00:00').trim().slice(0, 20),
+            timestamp_ms: Number.isFinite(Number(r.timestampMs)) ? Math.round(Number(r.timestampMs)) : 0,
+            shift,
+            tap_type: tapType,
+            status,
+            late_minutes: Number.isFinite(Number(r.lateMinutes)) ? Math.max(0, Math.round(Number(r.lateMinutes))) : 0,
+            is_vip: Boolean(r.isVip),
+            employee_id: r.employeeId ? String(r.employeeId).trim().slice(0, 64) : null,
+            source: String(r.source || 'esp8266_rfid').trim().slice(0, 64),
+          });
+        }
+        if (cleanRows.length > 0) {
+          await supabaseRest(cfg, 'POST', 'pimpinan_rfid_logs', {
+            query: 'on_conflict=id',
+            prefer: 'resolution=merge-duplicates,return=minimal',
+            body: cleanRows,
+          });
+        }
+        return { statusCode: 200, body: { ok: true, result: { saved: cleanRows.length } } };
+      }
+
+      case 'backfill_rfid_config': {
+        requireRoles(access, ['pimpinan']);
+        await supabaseRest(cfg, 'POST', 'pimpinan_rfid_config', {
+          query: 'on_conflict=id',
+          prefer: 'resolution=merge-duplicates,return=minimal',
+          body: {
+            id: 'settings',
+            shift_config:
+              data.shiftConfig && typeof data.shiftConfig === 'object' ? data.shiftConfig : {},
+            device_keys: Array.isArray(data.deviceKeys) ? data.deviceKeys.slice(0, 20) : [],
+            fonnte_config:
+              data.fonnteConfig && typeof data.fonnteConfig === 'object' ? data.fonnteConfig : {},
+            updated_by_uid: access.uid,
+            updated_by_email: access.email,
+          },
         });
         return { statusCode: 200, body: { ok: true } };
       }

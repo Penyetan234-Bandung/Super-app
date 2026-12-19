@@ -80,6 +80,7 @@ import {
 import { PimpinanRfidAbsensi } from './components/PimpinanRfidAbsensi';
 import { PrintSheet } from './components/PrintSheet';
 import { PWAInstallButton } from './components/PWAInstallButton';
+import { SupabaseMigrationPanel } from './components/SupabaseMigrationPanel';
 import { RekapPanel } from './components/RekapPanel';
 import { ShoppingTable } from './components/ShoppingTable';
 import {
@@ -3939,19 +3940,22 @@ export default function App() {
           )}
 
           {activeTab === 'pimpinan_gaji' && accessRole === 'pimpinan' && (
-            <PimpinanDashboard
-              monthKey={pimpinanMonthKey}
-              availableMonthKeys={availablePimpinanMonths}
-              onChangeMonth={setPimpinanMonthKey}
-              monthData={activePimpinanMonthData}
-              allMonthsStore={
-                Object.keys(pimpinanPayrollStore).length > 0
-                  ? pimpinanPayrollStore
-                  : createInitialPimpinanPayrollStore()
-              }
-              onUpdateMonthData={handleUpdatePimpinanMonthData}
-              onCreateMonth={handleCreatePimpinanMonth}
-            />
+            <div className="space-y-4">
+              <PimpinanDashboard
+                monthKey={pimpinanMonthKey}
+                availableMonthKeys={availablePimpinanMonths}
+                onChangeMonth={setPimpinanMonthKey}
+                monthData={activePimpinanMonthData}
+                allMonthsStore={
+                  Object.keys(pimpinanPayrollStore).length > 0
+                    ? pimpinanPayrollStore
+                    : createInitialPimpinanPayrollStore()
+                }
+                onUpdateMonthData={handleUpdatePimpinanMonthData}
+                onCreateMonth={handleCreatePimpinanMonth}
+              />
+              <SupabaseMigrationPanel user={user} mode="pimpinan" />
+            </div>
           )}
 
           {activeTab === 'pimpinan_absensi_rfid' && accessRole === 'pimpinan' && (

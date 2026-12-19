@@ -268,6 +268,24 @@ REVOKE ALL ON TABLE
   public.pimpinan_rfid_config
 FROM anon, authenticated;
 
+GRANT USAGE ON SCHEMA public TO service_role;
+
+GRANT ALL ON TABLE
+  public.allowed_accounts,
+  public.user_profiles,
+  public.monitoring_peralatan,
+  public.monitoring_kebersihan,
+  public.shared_belanja,
+  public.workspace_months,
+  public.workspace_configs,
+  public.pimpinan_payroll,
+  public.pimpinan_rfid_cards,
+  public.pimpinan_rfid_logs,
+  public.pimpinan_rfid_config
+TO service_role;
+
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+
 -- Seed awal akun Admin Utama agar langsung bisa login pada Tahap 1
 INSERT INTO public.allowed_accounts (id, email, label, role, active, added_by)
 VALUES (

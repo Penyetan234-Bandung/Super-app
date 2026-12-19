@@ -28,6 +28,7 @@ import {
   upsertAllowedAccount,
 } from '../services/firestoreSync';
 import { AccessRole } from '../types';
+import { SupabaseMigrationPanel } from './SupabaseMigrationPanel';
 
 interface AllowedAccountsManagerProps {
   currentUserEmail: string;
@@ -764,6 +765,8 @@ export const AllowedAccountsManager: React.FC<AllowedAccountsManagerProps> = ({
           </>
         )}
       </div>
+
+      <SupabaseMigrationPanel user={auth.currentUser} mode="admin" />
     </div>
   );
 };
