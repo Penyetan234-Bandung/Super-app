@@ -668,6 +668,10 @@ export default function App() {
   );
   const [monitoringRefreshing, setMonitoringRefreshing] = useState(false);
   const [monitoringSaving, setMonitoringSaving] = useState(false);
+  const [peralatanDirty, setPeralatanDirty] = useState(false);
+  const [kebersihanDirty, setKebersihanDirty] = useState(false);
+  const [peralatanLastSavedAt, setPeralatanLastSavedAt] = useState<string | null>(null);
+  const [kebersihanLastSavedAt, setKebersihanLastSavedAt] = useState<string | null>(null);
   const existingPeralatanDocsRef = useRef<Set<string>>(new Set());
   const existingKebersihanDocsRef = useRef<Set<string>>(new Set());
   const monitoringLoadedRef = useRef(false);
@@ -729,6 +733,10 @@ export default function App() {
         monitoringLoadedRef.current = false;
         dirtyPeralatanMonthsRef.current = new Set();
         dirtyKebersihanMonthsRef.current = new Set();
+        setPeralatanDirty(false);
+        setKebersihanDirty(false);
+        setPeralatanLastSavedAt(null);
+        setKebersihanLastSavedAt(null);
         setAccessIsQuotaError(false);
       }
     });
@@ -769,6 +777,10 @@ export default function App() {
     setPimpinanPayrollStore({});
     setPeralatanStore({});
     setKebersihanStore({});
+    setPeralatanDirty(false);
+    setKebersihanDirty(false);
+    setPeralatanLastSavedAt(null);
+    setKebersihanLastSavedAt(null);
     clearOperationalLocalStorage();
     setAccessStatus('idle');
     setAccessRole('user');
@@ -1203,12 +1215,17 @@ export default function App() {
             existingPeralatanDocsRef.current
           );
         }
+        if (monthsToSave.length > 0) {
+          setPeralatanLastSavedAt(new Date().toISOString());
+        }
+        setPeralatanDirty(dirtyPeralatanMonthsRef.current.size > 0);
         setCloudOffline(false);
       } catch (err) {
         if (isFirestoreOfflineError(err)) {
           for (const mk of monthsToSave) {
             dirtyPeralatanMonthsRef.current.add(mk);
           }
+          setPeralatanDirty(true);
           setCloudOffline(true);
           return;
         }
@@ -1241,12 +1258,17 @@ export default function App() {
             existingKebersihanDocsRef.current
           );
         }
+        if (monthsToSave.length > 0) {
+          setKebersihanLastSavedAt(new Date().toISOString());
+        }
+        setKebersihanDirty(dirtyKebersihanMonthsRef.current.size > 0);
         setCloudOffline(false);
       } catch (err) {
         if (isFirestoreOfflineError(err)) {
           for (const mk of monthsToSave) {
             dirtyKebersihanMonthsRef.current.add(mk);
           }
+          setKebersihanDirty(true);
           setCloudOffline(true);
           return;
         }
@@ -1257,6 +1279,96 @@ export default function App() {
     }, 1500);
   }, [user, accessRole]);
 
+  const handleSavePeralatanNow = useCallback(async (): Promise<boolean> => {
+    if (!user || accessRole === 'kasir' || !isCloudHydratedRef.current) {
+      return false;
+    }
+    if (peralatanSyncTimerRef.current !== null) {
+      window.clearTimeout(peralatanSyncTimerRef.current);
+      peralatanSyncTimerRef.current = null;
+    }
+    const monthsToSave = Array.from(dirtyPeralatanMonthsRef.current);
+    if (!monthsToSave.includes(monitoringMonthKey)) {
+      monthsToSave.push(monitoringMonthKey);
+    }
+    dirtyPeralatanMonthsRef.current.clear();
+    const storeSnap = peralatanStoreRef.current;
+    setMonitoringSaving(true);
+    try {
+      for (const mk of monthsToSave) {
+        const data = storeSnap[mk] ?? createEmptyPeralatanMonthData(mk);
+        await saveMonitoringPeralatanMonthToFirestore(
+          user,
+          accessRole,
+          data,
+          existingPeralatanDocsRef.current
+        );
+      }
+      setPeralatanLastSavedAt(new Date().toISOString());
+      setPeralatanDirty(dirtyPeralatanMonthsRef.current.size > 0);
+      setCloudOffline(false);
+      return true;
+    } catch (err) {
+      if (isFirestoreOfflineError(err)) {
+        for (const mk of monthsToSave) {
+          dirtyPeralatanMonthsRef.current.add(mk);
+        }
+        setPeralatanDirty(true);
+        setCloudOffline(true);
+        return false;
+      }
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      return false;
+    } finally {
+      setMonitoringSaving(false);
+    }
+  }, [user, accessRole, monitoringMonthKey]);
+
+  const handleSaveKebersihanNow = useCallback(async (): Promise<boolean> => {
+    if (!user || accessRole === 'kasir' || !isCloudHydratedRef.current) {
+      return false;
+    }
+    if (kebersihanSyncTimerRef.current !== null) {
+      window.clearTimeout(kebersihanSyncTimerRef.current);
+      kebersihanSyncTimerRef.current = null;
+    }
+    const monthsToSave = Array.from(dirtyKebersihanMonthsRef.current);
+    if (!monthsToSave.includes(monitoringMonthKey)) {
+      monthsToSave.push(monitoringMonthKey);
+    }
+    dirtyKebersihanMonthsRef.current.clear();
+    const storeSnap = kebersihanStoreRef.current;
+    setMonitoringSaving(true);
+    try {
+      for (const mk of monthsToSave) {
+        const data = storeSnap[mk] ?? createEmptyKebersihanMonthData(mk);
+        await saveMonitoringKebersihanMonthToFirestore(
+          user,
+          accessRole,
+          data,
+          existingKebersihanDocsRef.current
+        );
+      }
+      setKebersihanLastSavedAt(new Date().toISOString());
+      setKebersihanDirty(dirtyKebersihanMonthsRef.current.size > 0);
+      setCloudOffline(false);
+      return true;
+    } catch (err) {
+      if (isFirestoreOfflineError(err)) {
+        for (const mk of monthsToSave) {
+          dirtyKebersihanMonthsRef.current.add(mk);
+        }
+        setKebersihanDirty(true);
+        setCloudOffline(true);
+        return false;
+      }
+      setAsyncError(err instanceof Error ? err : new Error(String(err)));
+      return false;
+    } finally {
+      setMonitoringSaving(false);
+    }
+  }, [user, accessRole, monitoringMonthKey]);
+
   const handleUpdatePeralatanMonth = useCallback(
     (next: MonitoringPeralatanMonthData) => {
       setPeralatanStore((prev) => ({
@@ -1264,6 +1376,7 @@ export default function App() {
         [next.monthKey]: next,
       }));
       dirtyPeralatanMonthsRef.current.add(next.monthKey);
+      setPeralatanDirty(true);
       schedulePeralatanSync();
     },
     [schedulePeralatanSync]
@@ -1276,6 +1389,7 @@ export default function App() {
         [next.monthKey]: next,
       }));
       dirtyKebersihanMonthsRef.current.add(next.monthKey);
+      setKebersihanDirty(true);
       scheduleKebersihanSync();
     },
     [scheduleKebersihanSync]
@@ -1292,10 +1406,29 @@ export default function App() {
       existingPeralatanDocsRef.current = peralatanLoaded.existingDocs;
       existingKebersihanDocsRef.current = kebersihanLoaded.existingDocs;
       monitoringLoadedRef.current = true;
-      setPeralatanStore(peralatanLoaded.store);
-      setKebersihanStore(kebersihanLoaded.store);
+      setPeralatanStore((prev) => {
+        if (dirtyPeralatanMonthsRef.current.size === 0) {
+          return peralatanLoaded.store;
+        }
+        const merged = { ...peralatanLoaded.store };
+        for (const mk of dirtyPeralatanMonthsRef.current) {
+          if (prev[mk]) merged[mk] = prev[mk];
+        }
+        return merged;
+      });
+      setKebersihanStore((prev) => {
+        if (dirtyKebersihanMonthsRef.current.size === 0) {
+          return kebersihanLoaded.store;
+        }
+        const merged = { ...kebersihanLoaded.store };
+        for (const mk of dirtyKebersihanMonthsRef.current) {
+          if (prev[mk]) merged[mk] = prev[mk];
+        }
+        return merged;
+      });
       setCloudOffline(false);
     } catch (err) {
+      monitoringLoadedRef.current = false;
       if (isFirestoreOfflineError(err)) {
         setCloudOffline(true);
       } else {
@@ -1307,14 +1440,25 @@ export default function App() {
   }, [user, accessRole]);
 
   useEffect(() => {
+    const onMonitoringTab =
+      activeTab === 'monitoring_peralatan' ||
+      activeTab === 'monitoring_kebersihan';
+    if (!onMonitoringTab) {
+      if (
+        accessRole !== 'karyawan' &&
+        dirtyPeralatanMonthsRef.current.size === 0 &&
+        dirtyKebersihanMonthsRef.current.size === 0
+      ) {
+        monitoringLoadedRef.current = false;
+      }
+      return;
+    }
     if (
       !user ||
       accessStatus !== 'allowed' ||
       accessRole === 'kasir' ||
       accessRole === 'karyawan' ||
-      monitoringLoadedRef.current ||
-      (activeTab !== 'monitoring_peralatan' &&
-        activeTab !== 'monitoring_kebersihan')
+      monitoringLoadedRef.current
     ) {
       return;
     }
@@ -1387,8 +1531,32 @@ export default function App() {
       if (accessRole === 'pimpinan') {
         schedulePimpinanSync();
       }
+      if (dirtyPeralatanMonthsRef.current.size > 0) {
+        schedulePeralatanSync();
+      }
+      if (dirtyKebersihanMonthsRef.current.size > 0) {
+        scheduleKebersihanSync();
+      }
+      if (
+        !monitoringLoadedRef.current &&
+        (activeTab === 'monitoring_peralatan' ||
+          activeTab === 'monitoring_kebersihan')
+      ) {
+        monitoringLoadedRef.current = true;
+        void handleRefreshMonitoring();
+      }
     }
-  }, [uid, isEmailVerified, accessRole, scheduleCloudSync, schedulePimpinanSync]);
+  }, [
+    uid,
+    isEmailVerified,
+    accessRole,
+    activeTab,
+    scheduleCloudSync,
+    schedulePimpinanSync,
+    schedulePeralatanSync,
+    scheduleKebersihanSync,
+    handleRefreshMonitoring,
+  ]);
 
   useEffect(() => {
     if (!cloudOffline || !uid || !isEmailVerified) return;
@@ -3016,6 +3184,9 @@ export default function App() {
               onUpdateMonthData={handleUpdatePeralatanMonth}
               actorName={karyawanActorLabel}
               onRefresh={() => void handleRefreshMonitoring()}
+              onSaveNow={handleSavePeralatanNow}
+              hasUnsavedChanges={peralatanDirty}
+              lastSavedAt={peralatanLastSavedAt}
               refreshing={monitoringRefreshing}
               saving={monitoringSaving}
             />
@@ -3027,6 +3198,9 @@ export default function App() {
               onUpdateMonthData={handleUpdateKebersihanMonth}
               actorName={karyawanActorLabel}
               onRefresh={() => void handleRefreshMonitoring()}
+              onSaveNow={handleSaveKebersihanNow}
+              hasUnsavedChanges={kebersihanDirty}
+              lastSavedAt={kebersihanLastSavedAt}
               refreshing={monitoringRefreshing}
               saving={monitoringSaving}
             />
@@ -3801,8 +3975,19 @@ export default function App() {
               onChangeMonth={setMonitoringMonthKey}
               monthData={activePeralatanMonthData}
               onUpdateMonthData={handleUpdatePeralatanMonth}
-              actorName={user.displayName || user.email || 'Admin'}
+              actorName={
+                user.displayName ||
+                user.email ||
+                (accessRole === 'pimpinan'
+                  ? 'Pimpinan'
+                  : accessRole === 'admin'
+                    ? 'Admin'
+                    : 'Operator')
+              }
               onRefresh={() => void handleRefreshMonitoring()}
+              onSaveNow={handleSavePeralatanNow}
+              hasUnsavedChanges={peralatanDirty}
+              lastSavedAt={peralatanLastSavedAt}
               refreshing={monitoringRefreshing}
               saving={monitoringSaving}
             />
@@ -3814,8 +3999,19 @@ export default function App() {
               onChangeMonth={setMonitoringMonthKey}
               monthData={activeKebersihanMonthData}
               onUpdateMonthData={handleUpdateKebersihanMonth}
-              actorName={user.displayName || user.email || 'Admin'}
+              actorName={
+                user.displayName ||
+                user.email ||
+                (accessRole === 'pimpinan'
+                  ? 'Pimpinan'
+                  : accessRole === 'admin'
+                    ? 'Admin'
+                    : 'Operator')
+              }
               onRefresh={() => void handleRefreshMonitoring()}
+              onSaveNow={handleSaveKebersihanNow}
+              hasUnsavedChanges={kebersihanDirty}
+              lastSavedAt={kebersihanLastSavedAt}
               refreshing={monitoringRefreshing}
               saving={monitoringSaving}
             />

@@ -613,6 +613,25 @@ export type KebersihanAreaId =
   | 'tgk'
   | 'jam_ramai';
 
+export type KebersihanBagianGroupId =
+  | 'bagian'
+  | 'fasilitas';
+
+export type KebersihanBagianId =
+  | 'sambal'
+  | 'blonk'
+  | 'stelling'
+  | 'gorengan'
+  | 'pantry'
+  | 'tongseng'
+  | 'kasir'
+  | 'area'
+  | 'jam_ramai'
+  | 'toilet'
+  | 'mushola'
+  | 'mess'
+  | 'kantor';
+
 export interface KebersihanDayEntry {
   s1: string[];
   s2: string[];

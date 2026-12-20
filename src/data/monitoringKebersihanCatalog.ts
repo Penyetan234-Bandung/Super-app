@@ -1,4 +1,9 @@
-import { KebersihanAreaId, MonitoringKebersihanMonthData } from '../types';
+import {
+  KebersihanAreaId,
+  KebersihanBagianGroupId,
+  KebersihanBagianId,
+  MonitoringKebersihanMonthData,
+} from '../types';
 
 export interface KebersihanTaskItem {
   id: string;
@@ -13,6 +18,32 @@ export interface KebersihanAreaMeta {
   subtitle: string;
   notes: string[];
   tasks: KebersihanTaskItem[];
+}
+
+export interface KebersihanBagianGroupMeta {
+  id: KebersihanBagianGroupId;
+  label: string;
+  description: string;
+}
+
+export interface KebersihanBagianTaskRef {
+  key: string;
+  sourceAreaId: KebersihanAreaId | KebersihanBagianId;
+  sourceTaskId: string;
+  label: string;
+  freqNote?: string;
+}
+
+export interface KebersihanBagianMeta {
+  id: KebersihanBagianId;
+  group: KebersihanBagianGroupId;
+  shortLabel: string;
+  title: string;
+  subtitle: string;
+  /** Area penyimpanan lama untuk fallback baca paraf/catatan agar data lama tetap tampil */
+  legacyMetaAreaId?: KebersihanAreaId;
+  notes: string[];
+  tasks: KebersihanBagianTaskRef[];
 }
 
 export const KEBERSIHAN_AREAS: KebersihanAreaMeta[] = [
@@ -209,6 +240,238 @@ export const KEBERSIHAN_AREAS: KebersihanAreaMeta[] = [
       { id: '11', label: 'Memeriksa kebersihan wastafel & kamar mandi (13.45 / 20.45)' },
       { id: '12', label: 'Memeriksa kebersihan wastafel & kamar mandi (14.00 / 21.00)' },
     ],
+  },
+];
+
+const AREA_BY_ID = new Map<KebersihanAreaId, KebersihanAreaMeta>(
+  KEBERSIHAN_AREAS.map((area) => [area.id, area])
+);
+
+function pickTasks(
+  sourceAreaId: KebersihanAreaId,
+  taskIds?: string[]
+): KebersihanBagianTaskRef[] {
+  const area = AREA_BY_ID.get(sourceAreaId);
+  if (!area) return [];
+  const chosen = taskIds
+    ? taskIds
+        .map((id) => area.tasks.find((t) => t.id === id))
+        .filter((t): t is KebersihanTaskItem => Boolean(t))
+    : area.tasks;
+  return chosen.map((t) => ({
+    key: `${sourceAreaId}:${t.id}`,
+    sourceAreaId,
+    sourceTaskId: t.id,
+    label: t.label,
+    ...(t.freqNote ? { freqNote: t.freqNote } : {}),
+  }));
+}
+
+function ownTasks(
+  areaId: KebersihanBagianId,
+  items: Array<{ id: string; label: string; freqNote?: string }>
+): KebersihanBagianTaskRef[] {
+  return items.map((t) => ({
+    key: `${areaId}:${t.id}`,
+    sourceAreaId: areaId,
+    sourceTaskId: t.id,
+    label: t.label,
+    ...(t.freqNote ? { freqNote: t.freqNote } : {}),
+  }));
+}
+
+export const KEBERSIHAN_BAGIAN_GROUPS: KebersihanBagianGroupMeta[] = [
+  {
+    id: 'bagian',
+    label: 'Per Bagian',
+    description: 'Sambal, Blonk, Stelling, Gorengan, Pantry, Tongseng/Bakaran, Kasir',
+  },
+  {
+    id: 'fasilitas',
+    label: 'Area Umum & Fasilitas',
+    description: 'Area Makan, 15 Menit, Toilet, Mushola, Mess & Kantor',
+  },
+];
+
+/**
+ * Daftar Monitoring Kebersihan sesuai 13 sheet terbaru pada Google Spreadsheet:
+ * - 7 Bagian operasional (penyimpanan mandiri per bagian agar centang tidak saling menimpa)
+ * - 6 Area Umum & Fasilitas (mempertahankan areaId lama agar data historis tetap utuh)
+ */
+export const KEBERSIHAN_BAGIAN: KebersihanBagianMeta[] = [
+  // 7 BAGIAN OPERASIONAL
+  {
+    id: 'sambal',
+    group: 'bagian',
+    shortLabel: 'Sambal',
+    title: 'Bagian Sambal',
+    subtitle: 'Area sambal, cuci piring, lantai, sampah, kain lap, grease trap & kolong meja',
+    notes: [],
+    tasks: ownTasks('sambal', [
+      { id: '1', label: 'Menyapu & menyikat lantai area produksi & lorong produksi' },
+      { id: '2', label: 'Membuang isi sampah & mengganti plastik tempat sampah produksi' },
+      { id: '3', label: 'Membersihkan & merapikan area tempat cuci piring' },
+      { id: '4', label: 'Membersihkan & merapikan area kerja, meja kerja, & peralatan bagian sambal' },
+      { id: '5', label: 'Mencuci & menjemur kain lap setiap bagian produksi' },
+      { id: '6', label: 'Membersihkan grease trap, selokan, & bak kontrol area produksi' },
+      { id: '7', label: 'Membersihkan kotoran kolong bawah meja kerja' },
+    ]),
+  },
+  {
+    id: 'blonk',
+    group: 'bagian',
+    shortLabel: 'Blonk',
+    title: 'Bagian Blonk',
+    subtitle: 'Area blonk, lantai, sampah, kain lap, grease trap & kolong meja',
+    notes: [],
+    tasks: ownTasks('blonk', [
+      { id: '1', label: 'Menyapu & menyikat lantai area produksi & lorong produksi' },
+      { id: '2', label: 'Membuang isi sampah & mengganti plastik tempat sampah produksi' },
+      { id: '3', label: 'Membersihkan & merapikan area kerja, meja kerja, & peralatan bagian blonk' },
+      { id: '4', label: 'Mencuci & menjemur kain lap setiap bagian produksi' },
+      { id: '5', label: 'Membersihkan grease trap, selokan, & bak kontrol area produksi' },
+      { id: '6', label: 'Membersihkan kotoran kolong bawah meja kerja' },
+    ]),
+  },
+  {
+    id: 'stelling',
+    group: 'bagian',
+    shortLabel: 'Stelling',
+    title: 'Bagian Stelling',
+    subtitle: 'Piring, lantai, sampah, area kerja & kain lap stelling, kolong meja',
+    notes: [],
+    tasks: ownTasks('stelling', [
+      { id: '1', label: 'Lap & merapikan piring' },
+      { id: '2', label: 'Menyapu & menyikat lantai area produksi' },
+      { id: '3', label: 'Membuang isi sampah & mengganti plastik tempat sampah produksi' },
+      { id: '4', label: 'Membersihkan & merapikan area kerja, meja kerja, & peralatan bagian stelling' },
+      { id: '5', label: 'Mencuci & menjemur kain lap setiap bagian stelling' },
+      { id: '6', label: 'Membersihkan kotoran kolong bawah meja kerja' },
+    ]),
+  },
+  {
+    id: 'gorengan',
+    group: 'bagian',
+    shortLabel: 'Gorengan',
+    title: 'Bagian Gorengan',
+    subtitle: 'Lantai, sampah, kain lap, grease trap, kolong & area kerja gorengan',
+    notes: [],
+    tasks: ownTasks('gorengan', [
+      { id: '1', label: 'Menyapu & menyikat lantai area produksi' },
+      { id: '2', label: 'Membuang isi sampah & mengganti plastik tempat sampah produksi' },
+      { id: '3', label: 'Mencuci & menjemur kain lap setiap bagian gorengan' },
+      { id: '4', label: 'Membersihkan grease trap, selokan, & bak kontrol area produksi' },
+      { id: '5', label: 'Membersihkan kotoran kolong bawah meja kerja' },
+      { id: '6', label: 'Membersihkan & merapikan area kerja, meja kerja, & peralatan bagian gorengan' },
+    ]),
+  },
+  {
+    id: 'pantry',
+    group: 'bagian',
+    shortLabel: 'Pantry',
+    title: 'Bagian Pantry',
+    subtitle: 'Gelas, lantai, sampah, kain lap, grease trap, kolong & area kerja pantry',
+    notes: [],
+    tasks: ownTasks('pantry', [
+      { id: '1', label: 'Lap & merapikan gelas' },
+      { id: '2', label: 'Menyapu & menyikat lantai area produksi' },
+      { id: '3', label: 'Membuang isi sampah & mengganti plastik tempat sampah produksi' },
+      { id: '4', label: 'Mencuci & menjemur kain lap setiap bagian pantry' },
+      { id: '5', label: 'Membersihkan grease trap, selokan, & bak kontrol area produksi' },
+      { id: '6', label: 'Membersihkan kotoran kolong bawah meja kerja' },
+      { id: '7', label: 'Membersihkan & merapikan area kerja, meja kerja, & peralatan bagian pantry' },
+    ]),
+  },
+  {
+    id: 'tongseng',
+    group: 'bagian',
+    shortLabel: 'Tongseng/Bakaran',
+    title: 'Bagian Tongseng/Bakaran',
+    subtitle: 'Kompor, bakaran, lantai, sampah, area tongseng, kain lap, grease trap & kolong',
+    notes: ['*) Lakukan sekali dalam sehari saat closing'],
+    tasks: ownTasks('tongseng', [
+      { id: '1', label: 'Memeriksa fungsi kompor, keran, pemantik api, dan bakaran' },
+      { id: '2', label: 'Menyapu & menyikat lantai area produksi' },
+      { id: '3', label: 'Membuang isi sampah & mengganti plastik tempat sampah produksi' },
+      { id: '4', label: 'Membersihkan & merapikan area kerja, meja kerja, & peralatan bagian tongseng' },
+      { id: '5', label: 'Mencuci & menjemur kain lap setiap bagian produksi' },
+      { id: '6', label: 'Membersihkan grease trap, selokan, & bak kontrol area produksi' },
+      { id: '7', label: 'Membersihkan kotoran kolong bawah meja kerja' },
+      { id: '8', label: 'Mencuci & menjemur kain lap *)', freqNote: 'Closing' },
+    ]),
+  },
+  {
+    id: 'kasir',
+    group: 'bagian',
+    shortLabel: 'Kasir',
+    title: 'Bagian Kasir',
+    subtitle: 'Mesin kasir, EDC, foodpan, capitan, nampan lauk & stelling display',
+    notes: ['*) Lakukan sekali dalam sehari saat closing'],
+    tasks: ownTasks('kasir', [
+      { id: '1', label: 'Memeriksa fungsi mesin kasir & mesin EDC' },
+      { id: '2', label: 'Mengelap foodpan display & tutupnya' },
+      { id: '3', label: 'Mengelap capitan display' },
+      { id: '4', label: 'Mengelap nampan pengambilan lauk' },
+      { id: '5', label: 'Merapikan rak bagian bawah stelling display' },
+      { id: '6', label: 'Mencuci & menjemur kain lap display *)', freqNote: 'Closing' },
+      { id: '7', label: 'Menyimpan mesin kasir & mesin EDC ke bawah meja kasir *)', freqNote: 'Closing' },
+    ]),
+  },
+
+  // 6 AREA UMUM & FASILITAS
+  {
+    id: 'area',
+    group: 'fasilitas',
+    shortLabel: 'Area Makan',
+    title: 'Area Makan & Wastafel',
+    subtitle: 'Area Makan, Wastafel, Stelling, Clear Up, Taman & Janitor',
+    notes: AREA_BY_ID.get('area')?.notes || [],
+    tasks: pickTasks('area'),
+  },
+  {
+    id: 'jam_ramai',
+    group: 'fasilitas',
+    shortLabel: '15 Menit',
+    title: 'Jam Ramai Area 15 Menit',
+    subtitle: 'Cek wastafel & kamar mandi · Shift 1 (11.15–14.00) · Shift 2 (18.15–21.00)',
+    notes: AREA_BY_ID.get('jam_ramai')?.notes || [],
+    tasks: pickTasks('jam_ramai'),
+  },
+  {
+    id: 'toilet',
+    group: 'fasilitas',
+    shortLabel: 'Toilet',
+    title: 'Toilet',
+    subtitle: 'Toilet, Urinoir, Karpet Lorong & Rak Sepatu',
+    notes: AREA_BY_ID.get('toilet')?.notes || [],
+    tasks: pickTasks('toilet'),
+  },
+  {
+    id: 'mushola',
+    group: 'fasilitas',
+    shortLabel: 'Mushola',
+    title: 'Mushola & Tempat Wudhu',
+    subtitle: 'Mushola, Tempat Wudhu & Lorong',
+    notes: AREA_BY_ID.get('mushola')?.notes || [],
+    tasks: pickTasks('mushola'),
+  },
+  {
+    id: 'mess',
+    group: 'fasilitas',
+    shortLabel: 'Mess',
+    title: 'Mess',
+    subtitle: 'Kamar Mess, Kamar Mandi, Area Makan Karyawan & Rak Sepatu',
+    notes: AREA_BY_ID.get('mess')?.notes || [],
+    tasks: pickTasks('mess'),
+  },
+  {
+    id: 'kantor',
+    group: 'fasilitas',
+    shortLabel: 'Kantor',
+    title: 'Kantor',
+    subtitle: 'Ruang Kantor, Inventaris, P3K & Keamanan',
+    notes: AREA_BY_ID.get('kantor')?.notes || [],
+    tasks: pickTasks('kantor'),
   },
 ];
 

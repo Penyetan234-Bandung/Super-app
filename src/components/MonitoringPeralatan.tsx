@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   ClipboardList,
@@ -32,6 +33,9 @@ export interface MonitoringPeralatanProps {
   onUpdateMonthData: (next: MonitoringPeralatanMonthData) => void;
   actorName: string;
   onRefresh?: () => void;
+  onSaveNow?: () => Promise<boolean> | void;
+  hasUnsavedChanges?: boolean;
+  lastSavedAt?: string | null;
   refreshing?: boolean;
   saving?: boolean;
 }
@@ -175,10 +179,14 @@ export const MonitoringPeralatan: React.FC<MonitoringPeralatanProps> = ({
   onUpdateMonthData,
   actorName,
   onRefresh,
+  onSaveNow,
+  hasUnsavedChanges = false,
+  lastSavedAt = null,
   refreshing = false,
   saving = false,
 }) => {
   const [subTab, setSubTab] = useState<PeralatanSubTab>('harian');
+  const [justSaved, setJustSaved] = useState(false);
   const [selectedDay, setSelectedDay] = useState<number>(() =>
     getDefaultDayForMonth(monthKey)
   );
@@ -186,6 +194,22 @@ export const MonitoringPeralatan: React.FC<MonitoringPeralatanProps> = ({
   const [matrixShift, setMatrixShift] = useState<
     'shift1' | 'shift2' | 'both'
   >('both');
+
+  const handleSaveClick = async () => {
+    if (!onSaveNow || saving) return;
+    const ok = await onSaveNow();
+    if (ok !== false) {
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 3500);
+    }
+  };
+
+  const savedTimeLabel = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
 
   const daysInMonth = useMemo(() => getDaysInMonth(monthKey), [monthKey]);
   const safeDay = Math.min(Math.max(1, selectedDay), daysInMonth);
@@ -451,17 +475,36 @@ export const MonitoringPeralatan: React.FC<MonitoringPeralatanProps> = ({
             <button
               type="button"
               onClick={() => exportMonitoringPeralatanToExcel(monthData)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export Excel</span>
             </button>
 
-            {saving && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700">
-                <Save className="w-3.5 h-3.5 animate-pulse" />
-                <span>Menyimpan...</span>
-              </span>
+            {onSaveNow && (
+              <button
+                type="button"
+                onClick={() => void handleSaveClick()}
+                disabled={saving}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-lg text-xs font-semibold text-white transition-colors disabled:opacity-70 whitespace-nowrap shrink-0 ${
+                  justSaved && !hasUnsavedChanges
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                    : 'bg-teal-700 hover:bg-teal-800'
+                }`}
+              >
+                {justSaved && !hasUnsavedChanges && !saving ? (
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                ) : (
+                  <Save className={`w-3.5 h-3.5 ${saving ? 'animate-pulse' : ''}`} />
+                )}
+                <span>
+                  {saving
+                    ? 'Menyimpan...'
+                    : justSaved && !hasUnsavedChanges
+                      ? 'OK · Tersimpan'
+                      : 'Simpan / OK'}
+                </span>
+              </button>
             )}
           </div>
         </div>
@@ -1167,6 +1210,43 @@ export const MonitoringPeralatan: React.FC<MonitoringPeralatanProps> = ({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {onSaveNow && (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <p className="text-xs text-slate-600 tabular-nums">
+            {saving
+              ? 'Menyimpan perubahan ke server...'
+              : hasUnsavedChanges
+                ? 'Ada perubahan yang belum tersimpan.'
+                : savedTimeLabel
+                  ? `Tersimpan pukul ${savedTimeLabel}.`
+                  : 'Perubahan otomatis tersimpan. Tekan Simpan / OK untuk menyimpan langsung.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleSaveClick()}
+            disabled={saving}
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-5 rounded-lg text-xs font-semibold text-white transition-colors disabled:opacity-70 whitespace-nowrap shrink-0 ${
+              justSaved && !hasUnsavedChanges
+                ? 'bg-emerald-700 hover:bg-emerald-800'
+                : 'bg-teal-700 hover:bg-teal-800'
+            }`}
+          >
+            {justSaved && !hasUnsavedChanges && !saving ? (
+              <Check className="w-4 h-4 stroke-[3]" />
+            ) : (
+              <Save className={`w-4 h-4 ${saving ? 'animate-pulse' : ''}`} />
+            )}
+            <span>
+              {saving
+                ? 'Menyimpan...'
+                : justSaved && !hasUnsavedChanges
+                  ? 'OK · Tersimpan'
+                  : 'Simpan / OK'}
+            </span>
+          </button>
         </div>
       )}
     </div>

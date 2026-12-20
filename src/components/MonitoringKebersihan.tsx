@@ -5,6 +5,7 @@ import {
   CheckCheck,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
   Download,
   RefreshCw,
   Save,
@@ -12,10 +13,16 @@ import {
   Table2,
   Trash2,
 } from 'lucide-react';
-import { KEBERSIHAN_AREAS } from '../data/monitoringKebersihanCatalog';
+import {
+  KEBERSIHAN_BAGIAN,
+  KEBERSIHAN_BAGIAN_GROUPS,
+  KebersihanBagianMeta,
+  KebersihanBagianTaskRef,
+} from '../data/monitoringKebersihanCatalog';
 import { getDaysInMonth } from '../data/monitoringPeralatanCatalog';
 import {
-  KebersihanAreaId,
+  KebersihanBagianGroupId,
+  KebersihanBagianId,
   KebersihanDayEntry,
   MonitoringKebersihanMonthData,
   MonitoringShiftKey,
@@ -28,13 +35,17 @@ export interface MonitoringKebersihanProps {
   onUpdateMonthData: (next: MonitoringKebersihanMonthData) => void;
   actorName: string;
   onRefresh?: () => void;
+  onSaveNow?: () => Promise<boolean> | void;
+  hasUnsavedChanges?: boolean;
+  lastSavedAt?: string | null;
   refreshing?: boolean;
   saving?: boolean;
 }
 
-type KebersihanSubTab = 'checklist' | 'matriks';
+type KebersihanSubTab = 'checklist' | 'rekap' | 'matriks';
 type ShiftViewMode = 'shift1' | 'shift2' | 'compare';
 type MatrixViewMode = 'shift1' | 'shift2' | 'both';
+type GroupFilter = 'all' | KebersihanBagianGroupId;
 
 const MONTH_NAMES = [
   'Januari',
@@ -50,6 +61,11 @@ const MONTH_NAMES = [
   'November',
   'Desember',
 ];
+
+const GROUP_LABEL_BY_ID: Record<KebersihanBagianGroupId, string> = {
+  bagian: 'Per Bagian',
+  fasilitas: 'Area Umum & Fasilitas',
+};
 
 function formatMonthLabel(monthKey: string): string {
   const [yStr, mStr] = monthKey.split('-');
@@ -81,6 +97,70 @@ function emptyKebersihanDay(): KebersihanDayEntry {
   };
 }
 
+function isTaskChecked(
+  monthData: MonitoringKebersihanMonthData,
+  task: KebersihanBagianTaskRef,
+  dayKey: string,
+  shift: MonitoringShiftKey
+): boolean {
+  const field = shift === 'shift1' ? 's1' : 's2';
+  const list = monthData.areas[task.sourceAreaId]?.days?.[dayKey]?.[field];
+  return Array.isArray(list) && list.includes(task.sourceTaskId);
+}
+
+function getBagianMetaEntry(
+  monthData: MonitoringKebersihanMonthData,
+  bagian: KebersihanBagianMeta,
+  dayKey: string
+): { p1: string; p2: string; n1: string; n2: string } {
+  const own = monthData.areas[bagian.id]?.days?.[dayKey];
+  const fallback = bagian.legacyMetaAreaId
+    ? monthData.areas[bagian.legacyMetaAreaId]?.days?.[dayKey]
+    : undefined;
+  return {
+    p1: own?.p1 || fallback?.p1 || '',
+    p2: own?.p2 || fallback?.p2 || '',
+    n1: own?.n1 || fallback?.n1 || '',
+    n2: own?.n2 || fallback?.n2 || '',
+  };
+}
+
+function setAreaDayEntry(
+  areas: MonitoringKebersihanMonthData['areas'],
+  areaId: string,
+  dayKey: string,
+  nextEntry: KebersihanDayEntry
+): MonitoringKebersihanMonthData['areas'] {
+  const prevAreaDays = areas[areaId]?.days || {};
+  return {
+    ...areas,
+    [areaId]: {
+      days: {
+        ...prevAreaDays,
+        [dayKey]: nextEntry,
+      },
+    },
+  };
+}
+
+function patchBagianMeta(
+  areas: MonitoringKebersihanMonthData['areas'],
+  bagian: KebersihanBagianMeta,
+  dayKey: string,
+  patch: Partial<Pick<KebersihanDayEntry, 'p1' | 'p2' | 'n1' | 'n2'>>
+): MonitoringKebersihanMonthData['areas'] {
+  const prevEntry = areas[bagian.id]?.days?.[dayKey] || emptyKebersihanDay();
+  return setAreaDayEntry(areas, bagian.id, dayKey, {
+    ...prevEntry,
+    ...patch,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function safeExcelSheetName(name: string): string {
+  return name.replace(/[\\/?*[\]:]/g, '-').trim().slice(0, 31) || 'Bagian';
+}
+
 export function exportMonitoringKebersihanToExcel(
   monthData: MonitoringKebersihanMonthData
 ): void {
@@ -88,25 +168,72 @@ export function exportMonitoringKebersihanToExcel(
   const dayCols = Array.from({ length: daysCount }, (_, i) => String(i + 1));
   const wb = XLSX.utils.book_new();
 
-  for (const area of KEBERSIHAN_AREAS) {
-    const areaDays = monthData.areas[area.id]?.days || {};
+  // Sheet 1: Ringkasan per Bagian
+  const summaryHeader = [
+    'No',
+    'Kelompok',
+    'Bagian',
+    'Jml Tugas',
+    'Total Target Bulanan',
+    'Selesai Shift 1',
+    '% Shift 1',
+    'Selesai Shift 2',
+    '% Shift 2',
+  ];
+  const summaryRows = KEBERSIHAN_BAGIAN.map((bagian, idx) => {
+    const target = bagian.tasks.length * daysCount;
+    let s1Done = 0;
+    let s2Done = 0;
+    for (const d of dayCols) {
+      for (const t of bagian.tasks) {
+        if (isTaskChecked(monthData, t, d, 'shift1')) s1Done += 1;
+        if (isTaskChecked(monthData, t, d, 'shift2')) s2Done += 1;
+      }
+    }
+    const s1Pct = target > 0 ? Math.round((s1Done / target) * 100) : 0;
+    const s2Pct = target > 0 ? Math.round((s2Done / target) * 100) : 0;
+    return [
+      idx + 1,
+      GROUP_LABEL_BY_ID[bagian.group],
+      bagian.shortLabel,
+      bagian.tasks.length,
+      target,
+      s1Done,
+      `${s1Pct}%`,
+      s2Done,
+      `${s2Pct}%`,
+    ];
+  });
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.aoa_to_sheet([summaryHeader, ...summaryRows]),
+    'Rekap Per Bagian'
+  );
+
+  // Sheet per Bagian
+  const usedNames = new Set<string>(['Rekap Per Bagian']);
+  for (const bagian of KEBERSIHAN_BAGIAN) {
     const header = ['No', 'Tugas Kebersihan', 'Frekuensi', 'Shift', ...dayCols];
     const rows: Array<Array<string | number>> = [];
 
-    area.tasks.forEach((task, idx) => {
+    bagian.tasks.forEach((task, idx) => {
       rows.push([
         idx + 1,
         task.label,
         task.freqNote || 'Harian',
         'S1',
-        ...dayCols.map((d) => (areaDays[d]?.s1?.includes(task.id) ? '✓' : '')),
+        ...dayCols.map((d) =>
+          isTaskChecked(monthData, task, d, 'shift1') ? '✓' : ''
+        ),
       ]);
       rows.push([
         '',
         '',
         '',
         'S2',
-        ...dayCols.map((d) => (areaDays[d]?.s2?.includes(task.id) ? '✓' : '')),
+        ...dayCols.map((d) =>
+          isTaskChecked(monthData, task, d, 'shift2') ? '✓' : ''
+        ),
       ]);
     });
 
@@ -115,39 +242,46 @@ export function exportMonitoringKebersihanToExcel(
       'Paraf Supervisi',
       '',
       'S1',
-      ...dayCols.map((d) => areaDays[d]?.p1 || ''),
+      ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).p1),
     ]);
     rows.push([
       '',
       'Paraf Supervisi',
       '',
       'S2',
-      ...dayCols.map((d) => areaDays[d]?.p2 || ''),
+      ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).p2),
     ]);
     rows.push([
       '',
       'Catatan',
       '',
       'S1',
-      ...dayCols.map((d) => areaDays[d]?.n1 || ''),
+      ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).n1),
     ]);
     rows.push([
       '',
       'Catatan',
       '',
       'S2',
-      ...dayCols.map((d) => areaDays[d]?.n2 || ''),
+      ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).n2),
     ]);
 
-    const safeSheetName = area.shortLabel.slice(0, 31);
+    let sheetName = safeExcelSheetName(bagian.shortLabel);
+    let suffix = 2;
+    while (usedNames.has(sheetName)) {
+      sheetName = safeExcelSheetName(`${bagian.shortLabel} ${suffix}`);
+      suffix += 1;
+    }
+    usedNames.add(sheetName);
+
     XLSX.utils.book_append_sheet(
       wb,
       XLSX.utils.aoa_to_sheet([header, ...rows]),
-      safeSheetName
+      sheetName
     );
   }
 
-  XLSX.writeFile(wb, `Monitoring_Kebersihan_${monthData.monthKey}.xlsx`);
+  XLSX.writeFile(wb, `Monitoring_Kebersihan_PerBagian_${monthData.monthKey}.xlsx`);
 }
 
 export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
@@ -157,107 +291,234 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
   onUpdateMonthData,
   actorName,
   onRefresh,
+  onSaveNow,
+  hasUnsavedChanges = false,
+  lastSavedAt = null,
   refreshing = false,
   saving = false,
 }) => {
   const [subTab, setSubTab] = useState<KebersihanSubTab>('checklist');
-  const [selectedAreaId, setSelectedAreaId] =
-    useState<KebersihanAreaId>('area');
+  const [groupFilter, setGroupFilter] = useState<GroupFilter>('all');
+  const [selectedBagianId, setSelectedBagianId] =
+    useState<KebersihanBagianId>('sambal');
   const [selectedDay, setSelectedDay] = useState<number>(() =>
     getDefaultDayForMonth(monthKey)
   );
   const [shiftMode, setShiftMode] = useState<ShiftViewMode>('shift1');
   const [matrixMode, setMatrixMode] = useState<MatrixViewMode>('both');
+  const [justSaved, setJustSaved] = useState(false);
+
+  const handleSaveClick = async () => {
+    if (!onSaveNow || saving) return;
+    const ok = await onSaveNow();
+    if (ok !== false) {
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 3500);
+    }
+  };
+
+  const savedTimeLabel = lastSavedAt
+    ? new Date(lastSavedAt).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
 
   const daysInMonth = useMemo(() => getDaysInMonth(monthKey), [monthKey]);
   const safeDay = Math.min(Math.max(1, selectedDay), daysInMonth);
   const dayKey = String(safeDay);
 
-  const activeArea = useMemo(
+  const visibleBagianList = useMemo(
     () =>
-      KEBERSIHAN_AREAS.find((a) => a.id === selectedAreaId) ||
-      KEBERSIHAN_AREAS[0],
-    [selectedAreaId]
+      groupFilter === 'all'
+        ? KEBERSIHAN_BAGIAN
+        : KEBERSIHAN_BAGIAN.filter((b) => b.group === groupFilter),
+    [groupFilter]
   );
 
-  const dayEntry: KebersihanDayEntry = useMemo(
+  const activeBagian = useMemo(
     () =>
-      monthData.areas[activeArea.id]?.days?.[dayKey] || emptyKebersihanDay(),
-    [monthData.areas, activeArea.id, dayKey]
+      KEBERSIHAN_BAGIAN.find((b) => b.id === selectedBagianId) ||
+      KEBERSIHAN_BAGIAN[0],
+    [selectedBagianId]
   );
 
-  const areaCompletionForDay = useMemo(() => {
+  const activeMeta = useMemo(
+    () => getBagianMetaEntry(monthData, activeBagian, dayKey),
+    [monthData, activeBagian, dayKey]
+  );
+
+  const bagianStatsForDay = useMemo(() => {
     const map: Record<string, { s1: number; s2: number; total: number }> = {};
-    for (const area of KEBERSIHAN_AREAS) {
-      const entry = monthData.areas[area.id]?.days?.[dayKey];
-      const validIds = new Set(area.tasks.map((t) => t.id));
-      const s1 = (entry?.s1 || []).filter((id) => validIds.has(id)).length;
-      const s2 = (entry?.s2 || []).filter((id) => validIds.has(id)).length;
-      map[area.id] = { s1, s2, total: area.tasks.length };
+    for (const bagian of KEBERSIHAN_BAGIAN) {
+      let s1 = 0;
+      let s2 = 0;
+      for (const task of bagian.tasks) {
+        if (isTaskChecked(monthData, task, dayKey, 'shift1')) s1 += 1;
+        if (isTaskChecked(monthData, task, dayKey, 'shift2')) s2 += 1;
+      }
+      map[bagian.id] = { s1, s2, total: bagian.tasks.length };
     }
     return map;
-  }, [monthData.areas, dayKey]);
+  }, [monthData, dayKey]);
 
-  const updateDayEntry = (patch: Partial<KebersihanDayEntry>) => {
-    const prevAreaDays = monthData.areas[activeArea.id]?.days || {};
-    const prevEntry = prevAreaDays[dayKey] || emptyKebersihanDay();
-    const nextEntry: KebersihanDayEntry = {
-      ...prevEntry,
-      ...patch,
-      updatedAt: new Date().toISOString(),
+  const groupProgressForDay = useMemo(() => {
+    const out: Record<
+      KebersihanBagianGroupId,
+      { s1: number; s2: number; total: number; doneBagianS1: number; doneBagianS2: number; countBagian: number }
+    > = {
+      bagian: { s1: 0, s2: 0, total: 0, doneBagianS1: 0, doneBagianS2: 0, countBagian: 0 },
+      fasilitas: { s1: 0, s2: 0, total: 0, doneBagianS1: 0, doneBagianS2: 0, countBagian: 0 },
     };
+    for (const bagian of KEBERSIHAN_BAGIAN) {
+      const stat = bagianStatsForDay[bagian.id];
+      const bucket = out[bagian.group];
+      bucket.s1 += stat.s1;
+      bucket.s2 += stat.s2;
+      bucket.total += stat.total;
+      bucket.countBagian += 1;
+      if (stat.total > 0 && stat.s1 === stat.total) bucket.doneBagianS1 += 1;
+      if (stat.total > 0 && stat.s2 === stat.total) bucket.doneBagianS2 += 1;
+    }
+    return out;
+  }, [bagianStatsForDay]);
+
+  const overallDayStats = useMemo(() => {
+    let s1 = 0;
+    let s2 = 0;
+    let total = 0;
+    for (const bagian of KEBERSIHAN_BAGIAN) {
+      const stat = bagianStatsForDay[bagian.id];
+      s1 += stat.s1;
+      s2 += stat.s2;
+      total += stat.total;
+    }
+    return {
+      s1,
+      s2,
+      total,
+      s1Pct: total > 0 ? Math.round((s1 / total) * 100) : 0,
+      s2Pct: total > 0 ? Math.round((s2 / total) * 100) : 0,
+    };
+  }, [bagianStatsForDay]);
+
+  const handleSelectGroupFilter = (next: GroupFilter) => {
+    setGroupFilter(next);
+    if (next !== 'all' && activeBagian.group !== next) {
+      const firstInGroup = KEBERSIHAN_BAGIAN.find((b) => b.group === next);
+      if (firstInGroup) setSelectedBagianId(firstInGroup.id);
+    }
+  };
+
+  const handleUpdateMeta = (
+    patch: Partial<Pick<KebersihanDayEntry, 'p1' | 'p2' | 'n1' | 'n2'>>
+  ) => {
+    const nextAreas = patchBagianMeta(monthData.areas, activeBagian, dayKey, patch);
     onUpdateMonthData({
       ...monthData,
-      areas: {
-        ...monthData.areas,
-        [activeArea.id]: {
-          days: {
-            ...prevAreaDays,
-            [dayKey]: nextEntry,
-          },
-        },
-      },
+      areas: nextAreas,
     });
   };
 
-  const handleToggleTask = (taskId: string, shift: MonitoringShiftKey) => {
+  const handleToggleTask = (
+    task: KebersihanBagianTaskRef,
+    shift: MonitoringShiftKey
+  ) => {
     const field = shift === 'shift1' ? 's1' : 's2';
-    const currentList = dayEntry[field] || [];
-    const exists = currentList.includes(taskId);
+    const prevEntry =
+      monthData.areas[task.sourceAreaId]?.days?.[dayKey] || emptyKebersihanDay();
+    const currentList = Array.isArray(prevEntry[field]) ? prevEntry[field] : [];
+    const exists = currentList.includes(task.sourceTaskId);
     const nextList = exists
-      ? currentList.filter((id) => id !== taskId)
-      : [...currentList, taskId];
+      ? currentList.filter((id) => id !== task.sourceTaskId)
+      : [...currentList, task.sourceTaskId];
 
-    const parafPatch =
-      shift === 'shift1' && !dayEntry.p1 && actorName
-        ? { p1: actorName }
-        : shift === 'shift2' && !dayEntry.p2 && actorName
-          ? { p2: actorName }
-          : {};
+    let nextAreas = setAreaDayEntry(
+      monthData.areas,
+      task.sourceAreaId,
+      dayKey,
+      {
+        ...prevEntry,
+        [field]: nextList,
+        updatedAt: new Date().toISOString(),
+      }
+    );
 
-    updateDayEntry({
-      [field]: nextList,
-      ...parafPatch,
+    const parafField = shift === 'shift1' ? 'p1' : 'p2';
+    if (!activeMeta[parafField] && actorName) {
+      nextAreas = patchBagianMeta(nextAreas, activeBagian, dayKey, {
+        [parafField]: actorName,
+      });
+    }
+
+    onUpdateMonthData({
+      ...monthData,
+      areas: nextAreas,
     });
   };
 
   const handleCheckAll = (shift: MonitoringShiftKey) => {
     const field = shift === 'shift1' ? 's1' : 's2';
-    const parafPatch =
-      shift === 'shift1' && !dayEntry.p1 && actorName
-        ? { p1: actorName }
-        : shift === 'shift2' && !dayEntry.p2 && actorName
-          ? { p2: actorName }
-          : {};
-    updateDayEntry({
-      [field]: activeArea.tasks.map((t) => t.id),
-      ...parafPatch,
+    const bySourceArea = new Map<string, string[]>();
+    for (const task of activeBagian.tasks) {
+      const list = bySourceArea.get(task.sourceAreaId) || [];
+      list.push(task.sourceTaskId);
+      bySourceArea.set(task.sourceAreaId, list);
+    }
+
+    let nextAreas = monthData.areas;
+    for (const [sourceAreaId, idsToAdd] of bySourceArea.entries()) {
+      const prevEntry = nextAreas[sourceAreaId]?.days?.[dayKey] || emptyKebersihanDay();
+      const merged = Array.from(
+        new Set([...(Array.isArray(prevEntry[field]) ? prevEntry[field] : []), ...idsToAdd])
+      );
+      nextAreas = setAreaDayEntry(nextAreas, sourceAreaId, dayKey, {
+        ...prevEntry,
+        [field]: merged,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    const parafField = shift === 'shift1' ? 'p1' : 'p2';
+    if (!activeMeta[parafField] && actorName) {
+      nextAreas = patchBagianMeta(nextAreas, activeBagian, dayKey, {
+        [parafField]: actorName,
+      });
+    }
+
+    onUpdateMonthData({
+      ...monthData,
+      areas: nextAreas,
     });
   };
 
   const handleClearAll = (shift: MonitoringShiftKey) => {
     const field = shift === 'shift1' ? 's1' : 's2';
-    updateDayEntry({ [field]: [] });
+    const bySourceArea = new Map<string, Set<string>>();
+    for (const task of activeBagian.tasks) {
+      const set = bySourceArea.get(task.sourceAreaId) || new Set<string>();
+      set.add(task.sourceTaskId);
+      bySourceArea.set(task.sourceAreaId, set);
+    }
+
+    let nextAreas = monthData.areas;
+    for (const [sourceAreaId, idsToRemove] of bySourceArea.entries()) {
+      const prevEntry = nextAreas[sourceAreaId]?.days?.[dayKey];
+      if (!prevEntry) continue;
+      const filtered = (Array.isArray(prevEntry[field]) ? prevEntry[field] : []).filter(
+        (id) => !idsToRemove.has(id)
+      );
+      nextAreas = setAreaDayEntry(nextAreas, sourceAreaId, dayKey, {
+        ...prevEntry,
+        [field]: filtered,
+        updatedAt: new Date().toISOString(),
+      });
+    }
+
+    onUpdateMonthData({
+      ...monthData,
+      areas: nextAreas,
+    });
   };
 
   const handleSwitchMonth = (nextKey: string) => {
@@ -265,19 +526,65 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
     setSelectedDay(getDefaultDayForMonth(nextKey));
   };
 
-  const activeShiftStat = areaCompletionForDay[activeArea.id] || {
+  const activeStat = bagianStatsForDay[activeBagian.id] || {
     s1: 0,
     s2: 0,
-    total: activeArea.tasks.length,
+    total: activeBagian.tasks.length,
   };
   const s1Pct =
-    activeShiftStat.total > 0
-      ? Math.round((activeShiftStat.s1 / activeShiftStat.total) * 100)
-      : 0;
+    activeStat.total > 0 ? Math.round((activeStat.s1 / activeStat.total) * 100) : 0;
   const s2Pct =
-    activeShiftStat.total > 0
-      ? Math.round((activeShiftStat.s2 / activeShiftStat.total) * 100)
-      : 0;
+    activeStat.total > 0 ? Math.round((activeStat.s2 / activeStat.total) * 100) : 0;
+
+  const groupedForSelector = useMemo(() => {
+    if (groupFilter !== 'all') {
+      return [
+        {
+          meta: KEBERSIHAN_BAGIAN_GROUPS.find((g) => g.id === groupFilter)!,
+          items: visibleBagianList,
+        },
+      ];
+    }
+    return KEBERSIHAN_BAGIAN_GROUPS.map((meta) => ({
+      meta,
+      items: KEBERSIHAN_BAGIAN.filter((b) => b.group === meta.id),
+    }));
+  }, [groupFilter, visibleBagianList]);
+
+  const dayPickerControl = (
+    <div className="inline-flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden">
+      <button
+        type="button"
+        disabled={safeDay <= 1}
+        onClick={() => setSelectedDay((d) => Math.max(1, d - 1))}
+        aria-label="Hari sebelumnya"
+        className="min-h-[38px] w-9 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+      >
+        <ChevronLeft className="w-4 h-4" />
+      </button>
+      <select
+        aria-label="Pilih tanggal"
+        value={safeDay}
+        onChange={(e) => setSelectedDay(Number(e.target.value))}
+        className="min-h-[38px] px-2 text-xs font-bold text-slate-900 bg-white outline-none tabular-nums"
+      >
+        {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => (
+          <option key={d} value={d}>
+            {d} {MONTH_NAMES[Number(monthKey.split('-')[1]) - 1]}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={safeDay >= daysInMonth}
+        onClick={() => setSelectedDay((d) => Math.min(daysInMonth, d + 1))}
+        aria-label="Hari berikutnya"
+        className="min-h-[38px] w-9 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+      >
+        <ChevronRight className="w-4 h-4" />
+      </button>
+    </div>
+  );
 
   return (
     <div className="space-y-4">
@@ -290,11 +597,17 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900">
-                Monitoring Kebersihan
+                Monitoring Kebersihan Per Bagian
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Checklist housekeeping harian seluruh area untuk Shift 1 &amp;
-                Shift 2.
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                {KEBERSIHAN_BAGIAN.length} bagian operasional · Shift 1:{' '}
+                <span className="font-semibold text-teal-800">
+                  {overallDayStats.s1}/{overallDayStats.total} ({overallDayStats.s1Pct}%)
+                </span>{' '}
+                · Shift 2:{' '}
+                <span className="font-semibold text-amber-700">
+                  {overallDayStats.s2}/{overallDayStats.total} ({overallDayStats.s2Pct}%)
+                </span>
               </p>
             </div>
           </div>
@@ -328,7 +641,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 type="button"
                 onClick={onRefresh}
                 disabled={refreshing}
-                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors disabled:opacity-60"
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`}
@@ -340,101 +653,196 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
             <button
               type="button"
               onClick={() => exportMonitoringKebersihanToExcel(monthData)}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 transition-colors whitespace-nowrap shrink-0"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export Excel</span>
             </button>
 
-            {saving && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-medium text-teal-700">
-                <Save className="w-3.5 h-3.5 animate-pulse" />
-                <span>Menyimpan...</span>
-              </span>
+            {onSaveNow && (
+              <button
+                type="button"
+                onClick={() => void handleSaveClick()}
+                disabled={saving}
+                className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-lg text-xs font-semibold text-white transition-colors disabled:opacity-70 whitespace-nowrap shrink-0 ${
+                  justSaved && !hasUnsavedChanges
+                    ? 'bg-emerald-700 hover:bg-emerald-800'
+                    : 'bg-teal-700 hover:bg-teal-800'
+                }`}
+              >
+                {justSaved && !hasUnsavedChanges && !saving ? (
+                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                ) : (
+                  <Save className={`w-3.5 h-3.5 ${saving ? 'animate-pulse' : ''}`} />
+                )}
+                <span>
+                  {saving
+                    ? 'Menyimpan...'
+                    : justSaved && !hasUnsavedChanges
+                      ? 'OK · Tersimpan'
+                      : 'Simpan / OK'}
+                </span>
+              </button>
             )}
           </div>
         </div>
 
-        {/* Sub-Navigation Tabs */}
-        <div className="flex flex-wrap items-center gap-1 border-t border-slate-100 pt-3">
-          <button
-            type="button"
-            onClick={() => setSubTab('checklist')}
-            className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
-              subTab === 'checklist'
-                ? 'bg-teal-700 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
+        {/* Sub-Navigation Tabs + Kelompok Filter */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setSubTab('checklist')}
+              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                subTab === 'checklist'
+                  ? 'bg-teal-700 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>Checklist Harian</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('rekap')}
+              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                subTab === 'rekap'
+                  ? 'bg-teal-700 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Rekap Per Bagian</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setSubTab('matriks')}
+              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                subTab === 'matriks'
+                  ? 'bg-teal-700 text-white'
+                  : 'text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <Table2 className="w-3.5 h-3.5" />
+              <span>Matriks Bulanan (1–{daysInMonth})</span>
+            </button>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Filter kelompok bagian"
+            className="inline-flex items-center gap-0.5 p-0.5 rounded-lg bg-slate-100 self-start md:self-auto overflow-x-auto max-w-full"
           >
-            <CheckCheck className="w-3.5 h-3.5" />
-            <span>Checklist Harian (Shift 1 &amp; 2)</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('matriks')}
-            className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg text-xs font-semibold transition-colors ${
-              subTab === 'matriks'
-                ? 'bg-teal-700 text-white'
-                : 'text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            <Table2 className="w-3.5 h-3.5" />
-            <span>Matriks Bulanan (1–{daysInMonth})</span>
-          </button>
+            {(
+              [
+                { id: 'all', label: 'Semua' },
+                ...KEBERSIHAN_BAGIAN_GROUPS.map((g) => ({
+                  id: g.id,
+                  label: g.label,
+                })),
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={groupFilter === opt.id}
+                onClick={() => handleSelectGroupFilter(opt.id)}
+                className={`min-h-[32px] px-2.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  groupFilter === opt.id
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Area Selector Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-2.5">
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-1.5">
-          {KEBERSIHAN_AREAS.map((area) => {
-            const stat = areaCompletionForDay[area.id] || {
-              s1: 0,
-              s2: 0,
-              total: area.tasks.length,
-            };
-            const isActive = area.id === activeArea.id;
-            const activeCount =
-              shiftMode === 'shift2' ? stat.s2 : stat.s1;
-            const isDone =
-              shiftMode === 'compare'
-                ? stat.s1 === stat.total && stat.s2 === stat.total
-                : activeCount === stat.total;
-
+      {/* Grouped Bagian Selector Bar (for Checklist & Matriks) */}
+      {subTab !== 'rekap' && (
+        <div className="bg-white border border-slate-200 rounded-xl p-3 sm:p-4 space-y-3">
+          {groupedForSelector.map(({ meta, items }, groupIdx) => {
+            const gStat = groupProgressForDay[meta.id];
             return (
-              <button
-                key={area.id}
-                type="button"
-                onClick={() => setSelectedAreaId(area.id)}
-                className={`px-2.5 py-2 rounded-lg border text-left transition-colors min-h-[48px] flex flex-col justify-between ${
-                  isActive
-                    ? 'bg-teal-700 border-teal-700 text-white'
-                    : isDone
-                      ? 'bg-emerald-50/70 border-emerald-200 text-slate-900 hover:bg-emerald-50'
-                      : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                }`}
+              <div
+                key={meta.id}
+                className={groupIdx > 0 ? 'pt-3 border-t border-slate-100' : ''}
               >
-                <span className="text-[11px] font-bold leading-tight truncate">
-                  {area.shortLabel}
-                </span>
-                <span
-                  className={`text-[10px] tabular-nums mt-0.5 ${
-                    isActive
-                      ? 'text-teal-100'
-                      : isDone
-                        ? 'text-emerald-700 font-semibold'
-                        : 'text-slate-500'
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2">
+                  <span className="text-xs font-bold text-slate-800">
+                    {meta.label}
+                  </span>
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    {items.length} bagian · S1 {gStat.s1}/{gStat.total} · S2{' '}
+                    {gStat.s2}/{gStat.total}
+                  </span>
+                </div>
+                <div
+                  className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-1.5 ${
+                    items.length === 7
+                      ? 'xl:grid-cols-7'
+                      : items.length === 6
+                        ? 'xl:grid-cols-6'
+                        : 'xl:grid-cols-5'
                   }`}
                 >
-                  {shiftMode === 'compare'
-                    ? `S1:${stat.s1} · S2:${stat.s2}`
-                    : `${activeCount}/${stat.total}`}
-                </span>
-              </button>
+                  {items.map((bagian) => {
+                    const stat = bagianStatsForDay[bagian.id] || {
+                      s1: 0,
+                      s2: 0,
+                      total: bagian.tasks.length,
+                    };
+                    const isActive = bagian.id === activeBagian.id;
+                    const activeCount =
+                      shiftMode === 'shift2' ? stat.s2 : stat.s1;
+                    const isDone =
+                      shiftMode === 'compare'
+                        ? stat.total > 0 &&
+                          stat.s1 === stat.total &&
+                          stat.s2 === stat.total
+                        : stat.total > 0 && activeCount === stat.total;
+
+                    return (
+                      <button
+                        key={bagian.id}
+                        type="button"
+                        onClick={() => setSelectedBagianId(bagian.id)}
+                        className={`px-3 py-2 rounded-lg border text-left transition-colors min-h-[48px] flex flex-col justify-between ${
+                          isActive
+                            ? 'bg-teal-700 border-teal-700 text-white'
+                            : isDone
+                              ? 'bg-emerald-50/70 border-emerald-200 text-slate-900 hover:bg-emerald-50'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span className="text-xs font-semibold leading-tight truncate">
+                          {bagian.shortLabel}
+                        </span>
+                        <span
+                          className={`text-[11px] tabular-nums mt-0.5 ${
+                            isActive
+                              ? 'text-teal-100'
+                              : isDone
+                                ? 'text-emerald-700 font-semibold'
+                                : 'text-slate-500'
+                          }`}
+                        >
+                          {shiftMode === 'compare'
+                            ? `S1 ${stat.s1}/${stat.total} · S2 ${stat.s2}/${stat.total}`
+                            : `${activeCount}/${stat.total} tugas`}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </div>
-      </div>
+      )}
 
       {/* TAB 1: CHECKLIST HARIAN */}
       {subTab === 'checklist' && (
@@ -443,52 +851,20 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
           <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">
-                  {activeArea.title}
+                <p className="text-[11px] font-medium text-slate-500">
+                  {GROUP_LABEL_BY_ID[activeBagian.group]} ·{' '}
+                  {activeBagian.tasks.length} tugas
+                </p>
+                <h3 className="text-sm font-bold text-slate-900 mt-0.5">
+                  {activeBagian.title}
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  {activeArea.subtitle}
+                  {activeBagian.subtitle}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Day Picker */}
-                <div className="inline-flex items-center border border-slate-300 rounded-lg bg-white overflow-hidden">
-                  <button
-                    type="button"
-                    disabled={safeDay <= 1}
-                    onClick={() => setSelectedDay((d) => Math.max(1, d - 1))}
-                    aria-label="Hari sebelumnya"
-                    className="min-h-[38px] w-9 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    <ChevronLeft className="w-4 h-4" />
-                  </button>
-                  <select
-                    aria-label="Pilih tanggal"
-                    value={safeDay}
-                    onChange={(e) => setSelectedDay(Number(e.target.value))}
-                    className="min-h-[38px] px-2 text-xs font-bold text-slate-900 bg-white outline-none tabular-nums"
-                  >
-                    {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(
-                      (d) => (
-                        <option key={d} value={d}>
-                          {d} {MONTH_NAMES[Number(monthKey.split('-')[1]) - 1]}
-                        </option>
-                      )
-                    )}
-                  </select>
-                  <button
-                    type="button"
-                    disabled={safeDay >= daysInMonth}
-                    onClick={() =>
-                      setSelectedDay((d) => Math.min(daysInMonth, d + 1))
-                    }
-                    aria-label="Hari berikutnya"
-                    className="min-h-[38px] w-9 flex items-center justify-center text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-                  >
-                    <ChevronRight className="w-4 h-4" />
-                  </button>
-                </div>
+                {dayPickerControl}
 
                 {/* Shift Mode Toggle */}
                 <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5">
@@ -535,7 +911,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 <div className="flex items-center justify-between text-[11px] font-semibold">
                   <span className="text-slate-700">Progress Shift 1</span>
                   <span className="text-teal-800 tabular-nums">
-                    {activeShiftStat.s1}/{activeShiftStat.total} ({s1Pct}%)
+                    {activeStat.s1}/{activeStat.total} ({s1Pct}%)
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
@@ -549,7 +925,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 <div className="flex items-center justify-between text-[11px] font-semibold">
                   <span className="text-slate-700">Progress Shift 2</span>
                   <span className="text-amber-700 tabular-nums">
-                    {activeShiftStat.s2}/{activeShiftStat.total} ({s2Pct}%)
+                    {activeStat.s2}/{activeStat.total} ({s2Pct}%)
                   </span>
                 </div>
                 <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
@@ -569,13 +945,13 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                   <span className="font-semibold text-slate-800">
                     {shiftMode === 'shift1' ? 'Shift 1' : 'Shift 2'}
                   </span>
-                  .
+                  . Perubahan tersimpan otomatis.
                 </p>
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleCheckAll(shiftMode)}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800"
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0"
                   >
                     <CheckCheck className="w-3.5 h-3.5" />
                     <span>Tandai Semua</span>
@@ -583,7 +959,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                   <button
                     type="button"
                     onClick={() => handleClearAll(shiftMode)}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600"
+                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>Kosongkan</span>
@@ -596,7 +972,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
           {/* Checklist Items */}
           <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
             {shiftMode === 'compare' && (
-              <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <div className="px-4 py-2 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] font-bold text-slate-600">
                 <span>Uraian Tugas</span>
                 <div className="flex items-center gap-5 pr-1">
                   <span className="w-10 text-center text-teal-800">S1</span>
@@ -606,14 +982,14 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
             )}
 
             <div className="divide-y divide-slate-100">
-              {activeArea.tasks.map((task, idx) => {
-                const checkedS1 = dayEntry.s1.includes(task.id);
-                const checkedS2 = dayEntry.s2.includes(task.id);
+              {activeBagian.tasks.map((task, idx) => {
+                const checkedS1 = isTaskChecked(monthData, task, dayKey, 'shift1');
+                const checkedS2 = isTaskChecked(monthData, task, dayKey, 'shift2');
 
                 if (shiftMode === 'compare') {
                   return (
                     <div
-                      key={task.id}
+                      key={task.key}
                       className="px-4 py-3 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-start gap-2.5 min-w-0">
@@ -625,7 +1001,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                             {task.label}
                           </span>
                           {task.freqNote && (
-                            <span className="ml-1.5 text-[11px] font-semibold text-slate-500">
+                            <span className="ml-1.5 text-[11px] font-medium text-slate-500">
                               · {task.freqNote}
                             </span>
                           )}
@@ -634,7 +1010,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                       <div className="flex items-center gap-5 shrink-0 pr-1">
                         <button
                           type="button"
-                          onClick={() => handleToggleTask(task.id, 'shift1')}
+                          onClick={() => handleToggleTask(task, 'shift1')}
                           aria-label={`${task.label} Shift 1`}
                           className={`w-10 h-10 rounded-lg border flex items-center justify-center transition-colors ${
                             checkedS1
@@ -646,7 +1022,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleToggleTask(task.id, 'shift2')}
+                          onClick={() => handleToggleTask(task, 'shift2')}
                           aria-label={`${task.label} Shift 2`}
                           className={`w-10 h-10 rounded-lg border flex items-center justify-center transition-colors ${
                             checkedS2
@@ -670,9 +1046,9 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
 
                 return (
                   <button
-                    key={task.id}
+                    key={task.key}
                     type="button"
-                    onClick={() => handleToggleTask(task.id, shiftMode)}
+                    onClick={() => handleToggleTask(task, shiftMode)}
                     className={`w-full text-left px-4 py-3 flex items-start gap-3 transition-colors min-h-[48px] ${
                       isChecked
                         ? shiftMode === 'shift1'
@@ -704,7 +1080,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                         {task.label}
                       </span>
                       {task.freqNote && (
-                        <span className="ml-1.5 text-[11px] font-semibold text-slate-500">
+                        <span className="ml-1.5 text-[11px] font-medium text-slate-500">
                           · {task.freqNote}
                         </span>
                       )}
@@ -714,9 +1090,9 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
               })}
             </div>
 
-            {activeArea.notes.length > 0 && (
+            {activeBagian.notes.length > 0 && (
               <div className="px-4 py-3 bg-slate-50 border-t border-slate-200 space-y-0.5">
-                {activeArea.notes.map((n, i) => (
+                {activeBagian.notes.map((n, i) => (
                   <p key={i} className="text-[11px] text-slate-600">
                     {n}
                   </p>
@@ -725,11 +1101,11 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
             )}
           </div>
 
-          {/* Paraf Supervisi & Catatan */}
+          {/* Paraf Supervisi & Catatan per Bagian */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-teal-800">
-                Supervisi Shift 1
+              <p className="text-xs font-bold text-teal-800">
+                Supervisi Shift 1 — {activeBagian.shortLabel}
               </p>
               <div className="space-y-1">
                 <label className="block text-[11px] font-semibold text-slate-600">
@@ -738,8 +1114,8 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 <input
                   type="text"
                   maxLength={80}
-                  value={dayEntry.p1 || ''}
-                  onChange={(e) => updateDayEntry({ p1: e.target.value })}
+                  value={activeMeta.p1}
+                  onChange={(e) => handleUpdateMeta({ p1: e.target.value })}
                   placeholder={actorName || 'Nama petugas / SPV Shift 1'}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
                 />
@@ -751,17 +1127,17 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 <input
                   type="text"
                   maxLength={240}
-                  value={dayEntry.n1 || ''}
-                  onChange={(e) => updateDayEntry({ n1: e.target.value })}
-                  placeholder="Catatan kebersihan atau kendala"
+                  value={activeMeta.n1}
+                  onChange={(e) => handleUpdateMeta({ n1: e.target.value })}
+                  placeholder="Catatan kebersihan atau kendala bagian ini"
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
                 />
               </div>
             </div>
 
             <div className="space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-amber-700">
-                Supervisi Shift 2
+              <p className="text-xs font-bold text-amber-700">
+                Supervisi Shift 2 — {activeBagian.shortLabel}
               </p>
               <div className="space-y-1">
                 <label className="block text-[11px] font-semibold text-slate-600">
@@ -770,8 +1146,8 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 <input
                   type="text"
                   maxLength={80}
-                  value={dayEntry.p2 || ''}
-                  onChange={(e) => updateDayEntry({ p2: e.target.value })}
+                  value={activeMeta.p2}
+                  onChange={(e) => handleUpdateMeta({ p2: e.target.value })}
                   placeholder={actorName || 'Nama petugas / SPV Shift 2'}
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
                 />
@@ -783,9 +1159,9 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 <input
                   type="text"
                   maxLength={240}
-                  value={dayEntry.n2 || ''}
-                  onChange={(e) => updateDayEntry({ n2: e.target.value })}
-                  placeholder="Catatan kebersihan atau kendala"
+                  value={activeMeta.n2}
+                  onChange={(e) => handleUpdateMeta({ n2: e.target.value })}
+                  placeholder="Catatan kebersihan atau kendala bagian ini"
                   className="w-full min-h-[40px] px-3 rounded-lg border border-slate-300 text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-amber-600"
                 />
               </div>
@@ -794,13 +1170,134 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
         </div>
       )}
 
-      {/* TAB 2: MATRIKS BULANAN */}
+      {/* TAB 2: REKAP PER BAGIAN */}
+      {subTab === 'rekap' && (
+        <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+          <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div>
+              <h3 className="text-sm font-bold text-slate-900">
+                Rekap Kebersihan Per Bagian
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                Tanggal {safeDay} {formatMonthLabel(monthKey)} · Ketuk baris
+                bagian untuk membuka checklist.
+              </p>
+            </div>
+            {dayPickerControl}
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-600">
+                  <th className="px-4 py-2.5 font-semibold min-w-[170px]">
+                    Bagian
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold min-w-[130px]">
+                    Kelompok
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold text-right min-w-[120px]">
+                    Shift 1
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold text-right min-w-[120px]">
+                    Shift 2
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold min-w-[130px]">
+                    Paraf S1
+                  </th>
+                  <th className="px-3 py-2.5 font-semibold min-w-[130px]">
+                    Paraf S2
+                  </th>
+                  <th className="px-4 py-2.5 font-semibold min-w-[200px]">
+                    Catatan
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {visibleBagianList.map((bagian) => {
+                  const stat = bagianStatsForDay[bagian.id] || {
+                    s1: 0,
+                    s2: 0,
+                    total: bagian.tasks.length,
+                  };
+                  const pct1 =
+                    stat.total > 0 ? Math.round((stat.s1 / stat.total) * 100) : 0;
+                  const pct2 =
+                    stat.total > 0 ? Math.round((stat.s2 / stat.total) * 100) : 0;
+                  const meta = getBagianMetaEntry(monthData, bagian, dayKey);
+                  const noteSummary = [
+                    meta.n1 ? `S1: ${meta.n1}` : '',
+                    meta.n2 ? `S2: ${meta.n2}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+
+                  return (
+                    <tr
+                      key={bagian.id}
+                      onClick={() => {
+                        setSelectedBagianId(bagian.id);
+                        setSubTab('checklist');
+                      }}
+                      className="cursor-pointer hover:bg-slate-50 transition-colors"
+                    >
+                      <td className="px-4 py-3 font-semibold text-slate-900">
+                        {bagian.shortLabel}
+                      </td>
+                      <td className="px-3 py-3 text-slate-500">
+                        {GROUP_LABEL_BY_ID[bagian.group]}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        <span
+                          className={
+                            stat.s1 === stat.total && stat.total > 0
+                              ? 'font-semibold text-emerald-700'
+                              : stat.s1 > 0
+                                ? 'font-semibold text-teal-800'
+                                : 'text-slate-400'
+                          }
+                        >
+                          {stat.s1}/{stat.total} ({pct1}%)
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums">
+                        <span
+                          className={
+                            stat.s2 === stat.total && stat.total > 0
+                              ? 'font-semibold text-emerald-700'
+                              : stat.s2 > 0
+                                ? 'font-semibold text-amber-700'
+                                : 'text-slate-400'
+                          }
+                        >
+                          {stat.s2}/{stat.total} ({pct2}%)
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-slate-700 truncate max-w-[160px]">
+                        {meta.p1 || <span className="text-slate-300">—</span>}
+                      </td>
+                      <td className="px-3 py-3 text-slate-700 truncate max-w-[160px]">
+                        {meta.p2 || <span className="text-slate-300">—</span>}
+                      </td>
+                      <td className="px-4 py-3 text-slate-600 truncate max-w-[260px]">
+                        {noteSummary || <span className="text-slate-300">—</span>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: MATRIKS BULANAN */}
       {subTab === 'matriks' && (
         <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
           <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                {activeArea.title}
+              <h3 className="text-xs font-bold text-slate-800">
+                {activeBagian.title} · {GROUP_LABEL_BY_ID[activeBagian.group]}
               </h3>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 Rekap centang harian tanggal 1–{daysInMonth} untuk{' '}
@@ -819,7 +1316,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                   key={opt.id}
                   type="button"
                   onClick={() => setMatrixMode(opt.id)}
-                  className={`min-h-[32px] px-3 rounded-md text-xs font-semibold transition-colors ${
+                  className={`min-h-[32px] px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     matrixMode === opt.id
                       ? 'bg-teal-700 text-white'
                       : 'text-slate-600 hover:bg-slate-100'
@@ -856,8 +1353,8 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {activeArea.tasks.map((task, idx) => (
-                  <tr key={task.id} className="hover:bg-slate-50/70">
+                {activeBagian.tasks.map((task, idx) => (
+                  <tr key={task.key} className="hover:bg-slate-50/70">
                     <td className="sticky left-0 z-10 bg-white px-3 py-2 border-r border-slate-200 text-slate-800">
                       <span className="text-slate-400 font-semibold tabular-nums mr-1.5">
                         {idx + 1}.
@@ -871,10 +1368,9 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                     </td>
                     {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(
                       (d) => {
-                        const entry =
-                          monthData.areas[activeArea.id]?.days?.[String(d)];
-                        const s1 = entry?.s1?.includes(task.id) ?? false;
-                        const s2 = entry?.s2?.includes(task.id) ?? false;
+                        const dk = String(d);
+                        const s1 = isTaskChecked(monthData, task, dk, 'shift1');
+                        const s2 = isTaskChecked(monthData, task, dk, 'shift2');
                         if (matrixMode === 'shift1') {
                           return (
                             <td
@@ -902,7 +1398,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                         return (
                           <td
                             key={d}
-                            className={`px-1 py-2 text-center border-r border-slate-100 text-[10px] font-bold ${
+                            className={`px-1 py-2 text-center border-r border-slate-100 text-[10px] font-bold tabular-nums ${
                               s1 && s2
                                 ? 'bg-emerald-50 text-emerald-700'
                                 : s1
@@ -934,6 +1430,43 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
               <strong className="text-amber-700">2</strong> = Hanya Shift 2
             </span>
           </div>
+        </div>
+      )}
+
+      {onSaveNow && (
+        <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <p className="text-xs text-slate-600 tabular-nums">
+            {saving
+              ? 'Menyimpan perubahan ke server...'
+              : hasUnsavedChanges
+                ? 'Ada perubahan yang belum tersimpan.'
+                : savedTimeLabel
+                  ? `Tersimpan pukul ${savedTimeLabel}.`
+                  : 'Perubahan otomatis tersimpan. Tekan Simpan / OK untuk menyimpan langsung.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => void handleSaveClick()}
+            disabled={saving}
+            className={`inline-flex items-center justify-center gap-1.5 min-h-[40px] px-5 rounded-lg text-xs font-semibold text-white transition-colors disabled:opacity-70 whitespace-nowrap shrink-0 ${
+              justSaved && !hasUnsavedChanges
+                ? 'bg-emerald-700 hover:bg-emerald-800'
+                : 'bg-teal-700 hover:bg-teal-800'
+            }`}
+          >
+            {justSaved && !hasUnsavedChanges && !saving ? (
+              <Check className="w-4 h-4 stroke-[3]" />
+            ) : (
+              <Save className={`w-4 h-4 ${saving ? 'animate-pulse' : ''}`} />
+            )}
+            <span>
+              {saving
+                ? 'Menyimpan...'
+                : justSaved && !hasUnsavedChanges
+                  ? 'OK · Tersimpan'
+                  : 'Simpan / OK'}
+            </span>
+          </button>
         </div>
       )}
     </div>
