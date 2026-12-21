@@ -1198,12 +1198,13 @@ export default function App() {
     if (peralatanSyncTimerRef.current !== null) {
       window.clearTimeout(peralatanSyncTimerRef.current);
     }
-    setMonitoringSaving(true);
     peralatanSyncTimerRef.current = window.setTimeout(async () => {
       peralatanSyncTimerRef.current = null;
       const monthsToSave = Array.from(dirtyPeralatanMonthsRef.current);
+      if (monthsToSave.length === 0) return;
       dirtyPeralatanMonthsRef.current.clear();
       const storeSnap = peralatanStoreRef.current;
+      setMonitoringSaving(true);
       try {
         for (const mk of monthsToSave) {
           const data = storeSnap[mk];
@@ -1215,17 +1216,15 @@ export default function App() {
             existingPeralatanDocsRef.current
           );
         }
-        if (monthsToSave.length > 0) {
-          setPeralatanLastSavedAt(new Date().toISOString());
-        }
+        setPeralatanLastSavedAt(new Date().toISOString());
         setPeralatanDirty(dirtyPeralatanMonthsRef.current.size > 0);
         setCloudOffline(false);
       } catch (err) {
+        for (const mk of monthsToSave) {
+          dirtyPeralatanMonthsRef.current.add(mk);
+        }
+        setPeralatanDirty(true);
         if (isFirestoreOfflineError(err)) {
-          for (const mk of monthsToSave) {
-            dirtyPeralatanMonthsRef.current.add(mk);
-          }
-          setPeralatanDirty(true);
           setCloudOffline(true);
           return;
         }
@@ -1241,12 +1240,13 @@ export default function App() {
     if (kebersihanSyncTimerRef.current !== null) {
       window.clearTimeout(kebersihanSyncTimerRef.current);
     }
-    setMonitoringSaving(true);
     kebersihanSyncTimerRef.current = window.setTimeout(async () => {
       kebersihanSyncTimerRef.current = null;
       const monthsToSave = Array.from(dirtyKebersihanMonthsRef.current);
+      if (monthsToSave.length === 0) return;
       dirtyKebersihanMonthsRef.current.clear();
       const storeSnap = kebersihanStoreRef.current;
+      setMonitoringSaving(true);
       try {
         for (const mk of monthsToSave) {
           const data = storeSnap[mk];
@@ -1258,17 +1258,15 @@ export default function App() {
             existingKebersihanDocsRef.current
           );
         }
-        if (monthsToSave.length > 0) {
-          setKebersihanLastSavedAt(new Date().toISOString());
-        }
+        setKebersihanLastSavedAt(new Date().toISOString());
         setKebersihanDirty(dirtyKebersihanMonthsRef.current.size > 0);
         setCloudOffline(false);
       } catch (err) {
+        for (const mk of monthsToSave) {
+          dirtyKebersihanMonthsRef.current.add(mk);
+        }
+        setKebersihanDirty(true);
         if (isFirestoreOfflineError(err)) {
-          for (const mk of monthsToSave) {
-            dirtyKebersihanMonthsRef.current.add(mk);
-          }
-          setKebersihanDirty(true);
           setCloudOffline(true);
           return;
         }
@@ -1309,11 +1307,11 @@ export default function App() {
       setCloudOffline(false);
       return true;
     } catch (err) {
+      for (const mk of monthsToSave) {
+        dirtyPeralatanMonthsRef.current.add(mk);
+      }
+      setPeralatanDirty(true);
       if (isFirestoreOfflineError(err)) {
-        for (const mk of monthsToSave) {
-          dirtyPeralatanMonthsRef.current.add(mk);
-        }
-        setPeralatanDirty(true);
         setCloudOffline(true);
         return false;
       }
@@ -1354,11 +1352,11 @@ export default function App() {
       setCloudOffline(false);
       return true;
     } catch (err) {
+      for (const mk of monthsToSave) {
+        dirtyKebersihanMonthsRef.current.add(mk);
+      }
+      setKebersihanDirty(true);
       if (isFirestoreOfflineError(err)) {
-        for (const mk of monthsToSave) {
-          dirtyKebersihanMonthsRef.current.add(mk);
-        }
-        setKebersihanDirty(true);
         setCloudOffline(true);
         return false;
       }
@@ -1371,6 +1369,10 @@ export default function App() {
 
   const handleUpdatePeralatanMonth = useCallback(
     (next: MonitoringPeralatanMonthData) => {
+      peralatanStoreRef.current = {
+        ...peralatanStoreRef.current,
+        [next.monthKey]: next,
+      };
       setPeralatanStore((prev) => ({
         ...prev,
         [next.monthKey]: next,
@@ -1384,6 +1386,10 @@ export default function App() {
 
   const handleUpdateKebersihanMonth = useCallback(
     (next: MonitoringKebersihanMonthData) => {
+      kebersihanStoreRef.current = {
+        ...kebersihanStoreRef.current,
+        [next.monthKey]: next,
+      };
       setKebersihanStore((prev) => ({
         ...prev,
         [next.monthKey]: next,
@@ -4014,6 +4020,7 @@ export default function App() {
               lastSavedAt={kebersihanLastSavedAt}
               refreshing={monitoringRefreshing}
               saving={monitoringSaving}
+              isPimpinan={accessRole === 'pimpinan'}
             />
           )}
 

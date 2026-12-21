@@ -1,6 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
+  CalendarCheck2,
   Check,
   CheckCheck,
   ChevronLeft,
@@ -12,6 +13,7 @@ import {
   Sparkles,
   Table2,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   KEBERSIHAN_BAGIAN,
@@ -40,12 +42,15 @@ export interface MonitoringKebersihanProps {
   lastSavedAt?: string | null;
   refreshing?: boolean;
   saving?: boolean;
+  isPimpinan?: boolean;
 }
 
 type KebersihanSubTab = 'checklist' | 'rekap' | 'matriks';
 type ShiftViewMode = 'shift1' | 'shift2' | 'compare';
 type MatrixViewMode = 'shift1' | 'shift2' | 'both';
 type GroupFilter = 'all' | KebersihanBagianGroupId;
+type BulkCheckScope = 'all' | 'bagian' | 'fasilitas' | 'active';
+type BulkCheckShift = 'both' | 'shift1' | 'shift2';
 
 const MONTH_NAMES = [
   'Januari',
@@ -296,6 +301,7 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
   lastSavedAt = null,
   refreshing = false,
   saving = false,
+  isPimpinan = false,
 }) => {
   const [subTab, setSubTab] = useState<KebersihanSubTab>('checklist');
   const [groupFilter, setGroupFilter] = useState<GroupFilter>('all');
@@ -307,13 +313,39 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
   const [shiftMode, setShiftMode] = useState<ShiftViewMode>('shift1');
   const [matrixMode, setMatrixMode] = useState<MatrixViewMode>('both');
   const [justSaved, setJustSaved] = useState(false);
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkDays, setBulkDays] = useState<number[]>(() => [
+    getDefaultDayForMonth(monthKey),
+  ]);
+  const [bulkScope, setBulkScope] = useState<BulkCheckScope>('all');
+  const [bulkShift, setBulkShift] = useState<BulkCheckShift>('both');
+  const [bulkNotice, setBulkNotice] = useState<string | null>(null);
+  const justSavedTimerRef = useRef<number | null>(null);
+  const bulkNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (justSavedTimerRef.current !== null) {
+        window.clearTimeout(justSavedTimerRef.current);
+      }
+      if (bulkNoticeTimerRef.current !== null) {
+        window.clearTimeout(bulkNoticeTimerRef.current);
+      }
+    };
+  }, []);
 
   const handleSaveClick = async () => {
     if (!onSaveNow || saving) return;
     const ok = await onSaveNow();
     if (ok !== false) {
       setJustSaved(true);
-      window.setTimeout(() => setJustSaved(false), 3500);
+      if (justSavedTimerRef.current !== null) {
+        window.clearTimeout(justSavedTimerRef.current);
+      }
+      justSavedTimerRef.current = window.setTimeout(() => {
+        justSavedTimerRef.current = null;
+        setJustSaved(false);
+      }, 3500);
     }
   };
 
@@ -523,7 +555,132 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
 
   const handleSwitchMonth = (nextKey: string) => {
     onChangeMonth(nextKey);
-    setSelectedDay(getDefaultDayForMonth(nextKey));
+    const nextDay = getDefaultDayForMonth(nextKey);
+    setSelectedDay(nextDay);
+    setBulkModalOpen(false);
+    setBulkDays([nextDay]);
+  };
+
+  const bagianGroupCount = useMemo(
+    () => KEBERSIHAN_BAGIAN.filter((b) => b.group === 'bagian').length,
+    []
+  );
+  const fasilitasGroupCount = useMemo(
+    () => KEBERSIHAN_BAGIAN.filter((b) => b.group === 'fasilitas').length,
+    []
+  );
+
+  const bulkTargetBagian = useMemo(() => {
+    if (bulkScope === 'active') return [activeBagian];
+    if (bulkScope === 'bagian') {
+      return KEBERSIHAN_BAGIAN.filter((b) => b.group === 'bagian');
+    }
+    if (bulkScope === 'fasilitas') {
+      return KEBERSIHAN_BAGIAN.filter((b) => b.group === 'fasilitas');
+    }
+    return KEBERSIHAN_BAGIAN;
+  }, [bulkScope, activeBagian]);
+
+  const bulkRangeEndDay = useMemo(() => {
+    const today = new Date();
+    const curKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+    if (monthKey === curKey) return Math.min(today.getDate(), daysInMonth);
+    return safeDay;
+  }, [monthKey, daysInMonth, safeDay]);
+
+  const openBulkModal = () => {
+    if (!isPimpinan) return;
+    setBulkDays([safeDay]);
+    setBulkScope('all');
+    setBulkShift('both');
+    setBulkModalOpen(true);
+  };
+
+  const toggleBulkDay = (d: number) => {
+    setBulkDays((prev) =>
+      prev.includes(d)
+        ? prev.filter((item) => item !== d)
+        : [...prev, d].sort((a, b) => a - b)
+    );
+  };
+
+  const handleApplyBulkCheckDates = () => {
+    if (!isPimpinan) return;
+    const validDays = Array.from(
+      new Set(bulkDays.filter((d) => d >= 1 && d <= daysInMonth))
+    ).sort((a, b) => a - b);
+    if (validDays.length === 0 || bulkTargetBagian.length === 0) return;
+
+    const shiftsToApply: MonitoringShiftKey[] =
+      bulkShift === 'both' ? ['shift1', 'shift2'] : [bulkShift];
+    const nowIso = new Date().toISOString();
+    let nextAreas = monthData.areas;
+
+    for (const d of validDays) {
+      const dk = String(d);
+      for (const bagian of bulkTargetBagian) {
+        const bySourceArea = new Map<string, string[]>();
+        for (const task of bagian.tasks) {
+          const list = bySourceArea.get(task.sourceAreaId) || [];
+          list.push(task.sourceTaskId);
+          bySourceArea.set(task.sourceAreaId, list);
+        }
+
+        for (const shift of shiftsToApply) {
+          const field = shift === 'shift1' ? 's1' : 's2';
+          const parafField = shift === 'shift1' ? 'p1' : 'p2';
+
+          for (const [sourceAreaId, idsToAdd] of bySourceArea.entries()) {
+            const prevEntry =
+              nextAreas[sourceAreaId]?.days?.[dk] || emptyKebersihanDay();
+            const merged = Array.from(
+              new Set([
+                ...(Array.isArray(prevEntry[field]) ? prevEntry[field] : []),
+                ...idsToAdd,
+              ])
+            );
+            nextAreas = setAreaDayEntry(nextAreas, sourceAreaId, dk, {
+              ...prevEntry,
+              [field]: merged,
+              updatedAt: nowIso,
+            });
+          }
+
+          const currentMeta = getBagianMetaEntry(
+            { ...monthData, areas: nextAreas },
+            bagian,
+            dk
+          );
+          if (!currentMeta[parafField] && actorName) {
+            nextAreas = patchBagianMeta(nextAreas, bagian, dk, {
+              [parafField]: actorName,
+            });
+          }
+        }
+      }
+    }
+
+    onUpdateMonthData({
+      ...monthData,
+      areas: nextAreas,
+    });
+    setBulkModalOpen(false);
+    const shiftLabel =
+      bulkShift === 'both'
+        ? 'Shift 1 & 2'
+        : bulkShift === 'shift1'
+          ? 'Shift 1'
+          : 'Shift 2';
+    setBulkNotice(
+      `Berhasil menceklis ${validDays.length} tanggal · ${bulkTargetBagian.length} bagian (${shiftLabel}). Tekan Simpan / OK bila ingin simpan langsung.`
+    );
+    if (bulkNoticeTimerRef.current !== null) {
+      window.clearTimeout(bulkNoticeTimerRef.current);
+    }
+    bulkNoticeTimerRef.current = window.setTimeout(() => {
+      bulkNoticeTimerRef.current = null;
+      setBulkNotice(null);
+    }, 6000);
   };
 
   const activeStat = bagianStatsForDay[activeBagian.id] || {
@@ -938,33 +1095,66 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
             </div>
 
             {/* Bulk Actions */}
-            {shiftMode !== 'compare' && (
+            {(shiftMode !== 'compare' || isPimpinan) && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
                 <p className="text-[11px] text-slate-500">
-                  Ketuk baris tugas untuk menandai selesai pada{' '}
-                  <span className="font-semibold text-slate-800">
-                    {shiftMode === 'shift1' ? 'Shift 1' : 'Shift 2'}
-                  </span>
-                  . Perubahan tersimpan otomatis.
+                  {shiftMode !== 'compare' ? (
+                    <>
+                      Ketuk baris tugas untuk menandai selesai pada{' '}
+                      <span className="font-semibold text-slate-800">
+                        {shiftMode === 'shift1' ? 'Shift 1' : 'Shift 2'}
+                      </span>
+                      . Perubahan tersimpan otomatis.
+                    </>
+                  ) : (
+                    'Ketuk kotak S1 atau S2 untuk menandai tugas pada kedua shift.'
+                  )}
                 </p>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleCheckAll(shiftMode)}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0"
-                  >
-                    <CheckCheck className="w-3.5 h-3.5" />
-                    <span>Tandai Semua</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleClearAll(shiftMode)}
-                    className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Kosongkan</span>
-                  </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  {isPimpinan && (
+                    <button
+                      type="button"
+                      onClick={openBulkModal}
+                      className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 whitespace-nowrap shrink-0"
+                    >
+                      <CalendarCheck2 className="w-3.5 h-3.5" />
+                      <span>Ceklis Semua Tanggal</span>
+                    </button>
+                  )}
+                  {shiftMode !== 'compare' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleCheckAll(shiftMode)}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-teal-200 bg-teal-50 hover:bg-teal-100 text-xs font-semibold text-teal-800 whitespace-nowrap shrink-0"
+                      >
+                        <CheckCheck className="w-3.5 h-3.5" />
+                        <span>Tandai Semua</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleClearAll(shiftMode)}
+                        className="inline-flex items-center gap-1.5 min-h-[34px] px-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-600 whitespace-nowrap shrink-0"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Kosongkan</span>
+                      </button>
+                    </>
+                  )}
                 </div>
+              </div>
+            )}
+            {isPimpinan && bulkNotice && (
+              <div className="flex items-start justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+                <span>{bulkNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setBulkNotice(null)}
+                  aria-label="Tutup pemberitahuan"
+                  className="text-emerald-700 hover:text-emerald-900 shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </div>
@@ -1183,8 +1373,33 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                 bagian untuk membuka checklist.
               </p>
             </div>
-            {dayPickerControl}
+            <div className="flex flex-wrap items-center gap-2">
+              {isPimpinan && (
+                <button
+                  type="button"
+                  onClick={openBulkModal}
+                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-xs font-semibold text-emerald-800 whitespace-nowrap shrink-0"
+                >
+                  <CalendarCheck2 className="w-3.5 h-3.5" />
+                  <span>Ceklis Semua Tanggal</span>
+                </button>
+              )}
+              {dayPickerControl}
+            </div>
           </div>
+          {isPimpinan && bulkNotice && (
+            <div className="mx-4 mt-3 flex items-start justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+              <span>{bulkNotice}</span>
+              <button
+                type="button"
+                onClick={() => setBulkNotice(null)}
+                aria-label="Tutup pemberitahuan"
+                className="text-emerald-700 hover:text-emerald-900 shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
@@ -1467,6 +1682,210 @@ export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
                   : 'Simpan / OK'}
             </span>
           </button>
+        </div>
+      )}
+
+      {/* Modal Ceklis Semua Tanggal Dipilih (Khusus Pimpinan) */}
+      {isPimpinan && bulkModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+          onClick={() => setBulkModalOpen(false)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="bulk-ceklis-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xl max-h-[90vh] flex flex-col"
+          >
+            <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="bulk-ceklis-title"
+                  className="text-sm sm:text-base font-bold text-slate-900"
+                >
+                  Ceklis Semua Tanggal Dipilih
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Bulan {formatMonthLabel(monthKey)} · Khusus akun pimpinan
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBulkModalOpen(false)}
+                aria-label="Tutup"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-slate-500 hover:bg-slate-100 hover:text-slate-900 shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 py-4 space-y-4 overflow-y-auto">
+              {/* Scope */}
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-700">
+                  Cakupan Bagian
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {(
+                    [
+                      { id: 'all', label: `Semua Bagian (${KEBERSIHAN_BAGIAN.length})` },
+                      { id: 'bagian', label: `Per Bagian (${bagianGroupCount})` },
+                      { id: 'fasilitas', label: `Area & Fasilitas (${fasilitasGroupCount})` },
+                      { id: 'active', label: `Bagian Ini (${activeBagian.shortLabel})` },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBulkScope(opt.id)}
+                      className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold text-left transition-colors truncate ${
+                        bulkScope === opt.id
+                          ? 'bg-teal-700 border-teal-700 text-white'
+                          : 'bg-white border-slate-200 text-slate-700 hover:border-teal-400 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Shift */}
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-slate-700">
+                  Shift yang Diceklis
+                </p>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'both', label: 'Shift 1 & 2' },
+                      { id: 'shift1', label: 'Shift 1' },
+                      { id: 'shift2', label: 'Shift 2' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBulkShift(opt.id)}
+                      className={`min-h-[38px] px-3 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap ${
+                        bulkShift === opt.id
+                          ? opt.id === 'shift2'
+                            ? 'bg-amber-600 border-amber-600 text-white'
+                            : 'bg-teal-700 border-teal-700 text-white'
+                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Day Picker Grid */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-700">
+                    Pilih Tanggal ({bulkDays.length} dipilih)
+                  </p>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setBulkDays([safeDay])}
+                      className="min-h-[28px] px-2 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 whitespace-nowrap"
+                    >
+                      Tgl aktif ({safeDay})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkDays(
+                          Array.from({ length: bulkRangeEndDay }, (_, i) => i + 1)
+                        )
+                      }
+                      className="min-h-[28px] px-2 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 whitespace-nowrap tabular-nums"
+                    >
+                      1–{bulkRangeEndDay}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBulkDays(
+                          Array.from({ length: daysInMonth }, (_, i) => i + 1)
+                        )
+                      }
+                      className="min-h-[28px] px-2 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 whitespace-nowrap tabular-nums"
+                    >
+                      Semua tgl
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBulkDays([])}
+                      className="min-h-[28px] px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-500 whitespace-nowrap"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-7 gap-1.5 pt-0.5">
+                  {Array.from({ length: daysInMonth }, (_, i) => i + 1).map(
+                    (d) => {
+                      const selected = bulkDays.includes(d);
+                      return (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => toggleBulkDay(d)}
+                          className={`min-h-[38px] rounded-lg border text-xs font-semibold tabular-nums transition-colors ${
+                            selected
+                              ? 'bg-teal-700 border-teal-700 text-white'
+                              : 'bg-white border-slate-200 text-slate-700 hover:border-teal-400 hover:bg-teal-50'
+                          }`}
+                        >
+                          {d}
+                        </button>
+                      );
+                    }
+                  )}
+                </div>
+              </div>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed border-t border-slate-100 pt-3">
+                Tindakan ini menambahkan centang pada tugas yang belum terisi di
+                tanggal terpilih. Paraf petugas yang sudah ada tidak akan ditimpa.
+              </p>
+            </div>
+
+            <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <p className="text-xs font-medium text-slate-600 tabular-nums">
+                {bulkDays.length} tanggal × {bulkTargetBagian.length} bagian ·{' '}
+                {bulkShift === 'both'
+                  ? 'Shift 1 & 2'
+                  : bulkShift === 'shift1'
+                    ? 'Shift 1'
+                    : 'Shift 2'}
+              </p>
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBulkModalOpen(false)}
+                  className="min-h-[38px] px-4 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 whitespace-nowrap"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkDays.length === 0}
+                  onClick={handleApplyBulkCheckDates}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-lg bg-teal-700 hover:bg-teal-800 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-semibold text-white whitespace-nowrap"
+                >
+                  <CheckCheck className="w-4 h-4" />
+                  <span>Terapkan Ceklis</span>
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
     </div>
