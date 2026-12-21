@@ -188,6 +188,7 @@ import {
   exportStokAkhirToExcel,
   getPreviousMonthKey,
 } from './utils/monthly';
+import { clearSupabaseStatusCache } from './services/supabaseDb';
 
 const STORAGE_KEY = 'penyetan234_shopping_sheets_v1';
 const ACTIVE_ID_KEY = 'penyetan234_active_sheet_id_v1';
@@ -861,6 +862,7 @@ export default function App() {
   useEffect(() => {
     if (accessStatus !== 'error' || !uid || !isEmailVerified) return;
     const onOnline = () => {
+      clearSupabaseStatusCache();
       setAccessCheckTick((t) => t + 1);
     };
     window.addEventListener('online', onOnline);
@@ -2645,7 +2647,10 @@ export default function App() {
             : false
         }
         onVerifiedRefresh={handleVerifiedRefresh}
-        onRetryAccessCheck={() => setAccessCheckTick((t) => t + 1)}
+        onRetryAccessCheck={() => {
+          clearSupabaseStatusCache();
+          setAccessCheckTick((t) => t + 1);
+        }}
         onClearCachedAndSignOut={handleSignOut}
       />
     );

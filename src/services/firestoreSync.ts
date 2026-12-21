@@ -263,18 +263,40 @@ export async function checkAccountAccess(
   }
 
   if (await isSupabasePhaseActive(1)) {
-    const res = await callSupabaseDb<{
-      allowed: boolean;
-      role: AccessRole;
-      isBootstrappedAdmin: boolean;
-      email: string;
-    }>('check_account_access', {}, user);
-    return {
-      allowed: Boolean(res?.allowed),
-      role: normalizeAccessRole(res?.role),
-      isBootstrappedAdmin: Boolean(res?.isBootstrappedAdmin),
-      email: typeof res?.email === 'string' ? res.email : email,
-    };
+    try {
+      const res = await callSupabaseDb<{
+        allowed: boolean;
+        role: AccessRole;
+        isBootstrappedAdmin: boolean;
+        email: string;
+      }>('check_account_access', {}, user);
+      return {
+        allowed: Boolean(res?.allowed),
+        role: normalizeAccessRole(res?.role),
+        isBootstrappedAdmin: Boolean(res?.isBootstrappedAdmin),
+        email: typeof res?.email === 'string' ? res.email : email,
+      };
+    } catch (supabaseErr) {
+      const msg = (
+        supabaseErr instanceof Error ? supabaseErr.message : String(supabaseErr ?? '')
+      ).toLowerCase();
+      const statusCode =
+        typeof supabaseErr === 'object' &&
+        supabaseErr !== null &&
+        'statusCode' in supabaseErr
+          ? Number((supabaseErr as { statusCode?: number }).statusCode)
+          : 0;
+      const canFallbackToFirestore =
+        isFirestoreOfflineError(supabaseErr) ||
+        msg.includes('aborted') ||
+        msg.includes('timeout') ||
+        msg.includes('load failed') ||
+        msg.includes('tidak valid (http 5') ||
+        statusCode >= 500;
+      if (!canFallbackToFirestore) {
+        throw supabaseErr;
+      }
+    }
   }
 
   const accountId = toAllowedAccountId(email);

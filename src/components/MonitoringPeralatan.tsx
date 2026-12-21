@@ -1,5 +1,4 @@
 import React, { useMemo, useState } from 'react';
-import * as XLSX from 'xlsx';
 import {
   Check,
   ChevronLeft,
@@ -25,6 +24,11 @@ import {
   PeralatanDayEntry,
   PeralatanMonthlyRow,
 } from '../types';
+import {
+  exportStyledWorkbook,
+  StyledExcelCellTone,
+  StyledExcelSheetSpec,
+} from '../utils/excel';
 
 export interface MonitoringPeralatanProps {
   monthKey: string;
@@ -100,10 +104,15 @@ export function exportMonitoringPeralatanToExcel(
 ): void {
   const daysCount = getDaysInMonth(monthData.monthKey);
   const dayCols = Array.from({ length: daysCount }, (_, i) => String(i + 1));
+  const monthLabel = formatMonthLabel(monthData.monthKey);
 
-  const buildDailySheet = (shift: MonitoringShiftKey) => {
-    const header = ['No', 'Nama Peralatan', 'Kategori', ...dayCols];
-    const rows = PERALATAN_DAILY_ITEMS.map((item, idx) => {
+  const buildDailySpec = (shift: MonitoringShiftKey): StyledExcelSheetSpec => {
+    const isShift1 = shift === 'shift1';
+    const colCount = 3 + daysCount;
+    const rows: Array<Array<string | number>> = [];
+    const rowTones: Array<StyledExcelCellTone | undefined> = [];
+
+    PERALATAN_DAILY_ITEMS.forEach((item, idx) => {
       const groupLabel =
         PERALATAN_GROUPS.find((g) => g.id === item.group)?.label || '';
       const vals = dayCols.map((d) => {
@@ -111,46 +120,106 @@ export function exportMonitoringPeralatanToExcel(
         const v = entry ? entry[shift]?.[item.id] : null;
         return typeof v === 'number' ? v : '';
       });
-      return [idx + 1, item.name, groupLabel, ...vals];
+      rows.push([idx + 1, item.name, groupLabel, ...vals]);
+      rowTones.push(idx % 2 === 1 ? 'zebra' : 'default');
     });
-    const petugasRow = [
+
+    rows.push([
       '',
       'Petugas Shift',
       '',
       ...dayCols.map((d) => {
         const entry = monthData.daily[d];
-        return shift === 'shift1' ? entry?.petugas1 || '' : entry?.petugas2 || '';
+        return isShift1 ? entry?.petugas1 || '' : entry?.petugas2 || '';
       }),
-    ];
-    const noteRow = [
+    ]);
+    rowTones.push('paraf');
+
+    rows.push([
       '',
       'Catatan / Kerusakan',
       '',
       ...dayCols.map((d) => {
         const entry = monthData.daily[d];
-        return shift === 'shift1' ? entry?.note1 || '' : entry?.note2 || '';
+        return isShift1 ? entry?.note1 || '' : entry?.note2 || '';
       }),
-    ];
-    return XLSX.utils.aoa_to_sheet([header, ...rows, petugasRow, noteRow]);
+    ]);
+    rowTones.push('note');
+
+    const headerTone: StyledExcelCellTone = isShift1 ? 'header-teal' : 'header-amber';
+
+    return {
+      name: isShift1 ? 'Daily Shift 1' : 'Daily Shift 2',
+      title: `MONITORING PERALATAN HARIAN (${isShift1 ? 'SHIFT 1' : 'SHIFT 2'}) — PENYETAN 234`,
+      subtitle: `Bulan ${monthLabel} · ${PERALATAN_DAILY_ITEMS.length} item peralatan · Tanggal 1–${daysCount}`,
+      columnCount: colCount,
+      headers: [['No', 'Nama Peralatan', 'Kategori', ...dayCols]],
+      headerTones: [
+        headerTone,
+        headerTone,
+        headerTone,
+        ...dayCols.map(() => headerTone),
+      ],
+      rows,
+      rowTones,
+      merges: [
+        {
+          startRow: 4 + PERALATAN_DAILY_ITEMS.length + 1,
+          startCol: 1,
+          endRow: 4 + PERALATAN_DAILY_ITEMS.length + 1,
+          endCol: 3,
+        },
+        {
+          startRow: 4 + PERALATAN_DAILY_ITEMS.length + 2,
+          startCol: 1,
+          endRow: 4 + PERALATAN_DAILY_ITEMS.length + 2,
+          endCol: 3,
+        },
+      ],
+      columnAligns: [
+        'center',
+        'left',
+        'left',
+        ...dayCols.map(() => 'center' as const),
+      ],
+      columnWidthBounds: [
+        { min: 5, max: 6 },
+        { min: 24, max: 38 },
+        { min: 15, max: 22 },
+        ...dayCols.map(() => ({ min: 4.8, max: 14 })),
+      ],
+      freezeCols: 3,
+      landscape: true,
+      footerNotes: [
+        'Keterangan: Isi angka menunjukkan jumlah unit peralatan yang tersedia & berfungsi pada tanggal tersebut.',
+      ],
+    };
   };
 
-  const bulananHeader = [
-    'No',
-    'Nama Peralatan',
-    'Kategori',
-    'Stok Awal Bulan',
-    'Stok Akhir Bulan',
-    'Selisih',
-    'Keterangan',
-  ];
-  const bulananRows = PERALATAN_CATALOG.map((item, idx) => {
+  let sumAwal = 0;
+  let sumAkhir = 0;
+  let countAwal = 0;
+  let countAkhir = 0;
+  const bulananRows: Array<Array<string | number>> = [];
+  const bulananRowTones: Array<StyledExcelCellTone | undefined> = [];
+  const bulananCellTones: Record<string, StyledExcelCellTone> = {};
+
+  PERALATAN_CATALOG.forEach((item, idx) => {
     const groupLabel =
       PERALATAN_GROUPS.find((g) => g.id === item.group)?.label || '';
     const row = monthData.monthly[item.id];
     const awal = typeof row?.stokAwal === 'number' ? row.stokAwal : null;
     const akhir = typeof row?.stokAkhir === 'number' ? row.stokAkhir : null;
     const selisih = awal !== null && akhir !== null ? akhir - awal : '';
-    return [
+    if (awal !== null) {
+      sumAwal += awal;
+      countAwal += 1;
+    }
+    if (akhir !== null) {
+      sumAkhir += akhir;
+      countAkhir += 1;
+    }
+    bulananRows.push([
       idx + 1,
       item.name,
       groupLabel,
@@ -158,18 +227,83 @@ export function exportMonitoringPeralatanToExcel(
       akhir ?? '',
       selisih,
       row?.keterangan || '',
-    ];
+    ]);
+    bulananRowTones.push(idx % 2 === 1 ? 'zebra' : 'default');
+    if (typeof selisih === 'number') {
+      bulananCellTones[`${idx}:5`] = selisih < 0 ? 'warn' : selisih > 0 ? 'ok' : 'default';
+    }
   });
 
-  const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, buildDailySheet('shift1'), 'Daily Shift 1');
-  XLSX.utils.book_append_sheet(wb, buildDailySheet('shift2'), 'Daily Shift 2');
-  XLSX.utils.book_append_sheet(
-    wb,
-    XLSX.utils.aoa_to_sheet([bulananHeader, ...bulananRows]),
-    'Bulanan'
-  );
-  XLSX.writeFile(wb, `Monitoring_Peralatan_${monthData.monthKey}.xlsx`);
+  bulananRows.push([
+    '',
+    'TOTAL',
+    `${PERALATAN_CATALOG.length} Item`,
+    countAwal > 0 ? sumAwal : '',
+    countAkhir > 0 ? sumAkhir : '',
+    countAwal > 0 && countAkhir > 0 ? sumAkhir - sumAwal : '',
+    '',
+  ]);
+  bulananRowTones.push('total');
+
+  const bulananSpec: StyledExcelSheetSpec = {
+    name: 'Bulanan',
+    title: 'STOK OPNAME PERALATAN BULANAN — PENYETAN 234',
+    subtitle: `Bulan ${monthLabel} · Total ${PERALATAN_CATALOG.length} item peralatan`,
+    columnCount: 7,
+    headers: [
+      [
+        'No',
+        'Nama Peralatan',
+        'Kategori',
+        'Stok Awal Bulan',
+        'Stok Akhir Bulan',
+        'Selisih',
+        'Keterangan',
+      ],
+    ],
+    rows: bulananRows,
+    rowTones: bulananRowTones,
+    cellTones: bulananCellTones,
+    columnAligns: [
+      'center',
+      'left',
+      'left',
+      'right',
+      'right',
+      'right',
+      'left',
+    ],
+    columnNumFmts: [
+      undefined,
+      undefined,
+      undefined,
+      '#,##0',
+      '#,##0',
+      '+#,##0;-#,##0;0',
+      undefined,
+    ],
+    columnWidthBounds: [
+      { min: 6, max: 7 },
+      { min: 26, max: 42 },
+      { min: 16, max: 24 },
+      { min: 14, max: 18 },
+      { min: 14, max: 18 },
+      { min: 11, max: 14 },
+      { min: 24, max: 44 },
+    ],
+    freezeCols: 2,
+    autoFilter: false,
+    landscape: true,
+    footerNotes: [
+      'Keterangan: Selisih = Stok Akhir − Stok Awal. Nilai merah menandakan kekurangan/kerusakan.',
+    ],
+  };
+
+  void exportStyledWorkbook(`Monitoring_Peralatan_${monthData.monthKey}.xlsx`, [
+    buildDailySpec('shift1'),
+    buildDailySpec('shift2'),
+    bulananSpec,
+  ]);
 }
 
 export const MonitoringPeralatan: React.FC<MonitoringPeralatanProps> = ({

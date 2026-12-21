@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import * as XLSX from 'xlsx';
 import {
   CalendarCheck2,
   Check,
@@ -29,6 +28,12 @@ import {
   MonitoringKebersihanMonthData,
   MonitoringShiftKey,
 } from '../types';
+import {
+  exportStyledWorkbook,
+  StyledExcelCellTone,
+  StyledExcelMerge,
+  StyledExcelSheetSpec,
+} from '../utils/excel';
 
 export interface MonitoringKebersihanProps {
   monthKey: string;
@@ -162,29 +167,20 @@ function patchBagianMeta(
   });
 }
 
-function safeExcelSheetName(name: string): string {
-  return name.replace(/[\\/?*[\]:]/g, '-').trim().slice(0, 31) || 'Bagian';
-}
-
 export function exportMonitoringKebersihanToExcel(
   monthData: MonitoringKebersihanMonthData
 ): void {
   const daysCount = getDaysInMonth(monthData.monthKey);
   const dayCols = Array.from({ length: daysCount }, (_, i) => String(i + 1));
-  const wb = XLSX.utils.book_new();
+  const monthLabel = formatMonthLabel(monthData.monthKey);
+  const sheets: StyledExcelSheetSpec[] = [];
 
   // Sheet 1: Ringkasan per Bagian
-  const summaryHeader = [
-    'No',
-    'Kelompok',
-    'Bagian',
-    'Jml Tugas',
-    'Total Target Bulanan',
-    'Selesai Shift 1',
-    '% Shift 1',
-    'Selesai Shift 2',
-    '% Shift 2',
-  ];
+  let totalTasks = 0;
+  let totalTarget = 0;
+  let totalS1 = 0;
+  let totalS2 = 0;
+
   const summaryRows = KEBERSIHAN_BAGIAN.map((bagian, idx) => {
     const target = bagian.tasks.length * daysCount;
     let s1Done = 0;
@@ -195,8 +191,12 @@ export function exportMonitoringKebersihanToExcel(
         if (isTaskChecked(monthData, t, d, 'shift2')) s2Done += 1;
       }
     }
-    const s1Pct = target > 0 ? Math.round((s1Done / target) * 100) : 0;
-    const s2Pct = target > 0 ? Math.round((s2Done / target) * 100) : 0;
+    totalTasks += bagian.tasks.length;
+    totalTarget += target;
+    totalS1 += s1Done;
+    totalS2 += s2Done;
+    const s1Pct = target > 0 ? s1Done / target : 0;
+    const s2Pct = target > 0 ? s2Done / target : 0;
     return [
       idx + 1,
       GROUP_LABEL_BY_ID[bagian.group],
@@ -204,24 +204,117 @@ export function exportMonitoringKebersihanToExcel(
       bagian.tasks.length,
       target,
       s1Done,
-      `${s1Pct}%`,
+      s1Pct,
       s2Done,
-      `${s2Pct}%`,
+      s2Pct,
     ];
   });
-  XLSX.utils.book_append_sheet(
-    wb,
-    XLSX.utils.aoa_to_sheet([summaryHeader, ...summaryRows]),
-    'Rekap Per Bagian'
-  );
 
-  // Sheet per Bagian
-  const usedNames = new Set<string>(['Rekap Per Bagian']);
+  const summaryRowTones: Array<StyledExcelCellTone | undefined> = summaryRows.map(
+    (_, i) => (i % 2 === 1 ? 'zebra' : 'default')
+  );
+  summaryRows.push([
+    '',
+    'TOTAL',
+    `${KEBERSIHAN_BAGIAN.length} Bagian`,
+    totalTasks,
+    totalTarget,
+    totalS1,
+    totalTarget > 0 ? totalS1 / totalTarget : 0,
+    totalS2,
+    totalTarget > 0 ? totalS2 / totalTarget : 0,
+  ]);
+  summaryRowTones.push('total');
+
+  sheets.push({
+    name: 'Rekap Per Bagian',
+    title: 'REKAP MONITORING KEBERSIHAN PER BAGIAN — PENYETAN 234',
+    subtitle: `Periode: ${monthLabel} · Total ${KEBERSIHAN_BAGIAN.length} bagian (${totalTasks} tugas) · ${daysCount} hari`,
+    columnCount: 9,
+    headers: [
+      [
+        'No',
+        'Kelompok',
+        'Bagian',
+        'Jml Tugas',
+        'Target Bulanan',
+        'Selesai Shift 1',
+        '% Shift 1',
+        'Selesai Shift 2',
+        '% Shift 2',
+      ],
+    ],
+    headerTones: [
+      'header',
+      'header',
+      'header',
+      'header',
+      'header',
+      'header-teal',
+      'header-teal',
+      'header-amber',
+      'header-amber',
+    ],
+    rows: summaryRows,
+    rowTones: summaryRowTones,
+    columnAligns: [
+      'center',
+      'left',
+      'left',
+      'right',
+      'right',
+      'right',
+      'right',
+      'right',
+      'right',
+    ],
+    columnNumFmts: [
+      undefined,
+      undefined,
+      undefined,
+      '#,##0',
+      '#,##0',
+      '#,##0',
+      '0.0%',
+      '#,##0',
+      '0.0%',
+    ],
+    columnWidthBounds: [
+      { min: 6, max: 7 },
+      { min: 22, max: 26 },
+      { min: 16, max: 24 },
+      { min: 11, max: 14 },
+      { min: 14, max: 18 },
+      { min: 14, max: 18 },
+      { min: 11, max: 14 },
+      { min: 14, max: 18 },
+      { min: 11, max: 14 },
+    ],
+    freezeCols: 0,
+    autoFilter: false,
+    landscape: true,
+    footerNotes: [
+      'Keterangan: Target Bulanan = Jumlah Tugas × Jumlah Hari dalam bulan tersebut (per shift).',
+    ],
+  });
+
+  // Sheet per Bagian (header starts on Excel row 5: 1=title, 2=subtitle, 3=spacer, 4=header)
+  const HEADER_ROW = 4;
+  const DATA_START_ROW = HEADER_ROW + 1;
+
   for (const bagian of KEBERSIHAN_BAGIAN) {
-    const header = ['No', 'Tugas Kebersihan', 'Frekuensi', 'Shift', ...dayCols];
+    const colCount = 4 + daysCount;
     const rows: Array<Array<string | number>> = [];
+    const rowTones: Array<StyledExcelCellTone | undefined> = [];
+    const cellTones: Record<string, StyledExcelCellTone> = {};
+    const merges: StyledExcelMerge[] = [];
 
     bagian.tasks.forEach((task, idx) => {
+      const r1 = rows.length;
+      const r2 = r1 + 1;
+      const excelR1 = DATA_START_ROW + r1;
+      const excelR2 = DATA_START_ROW + r2;
+
       rows.push([
         idx + 1,
         task.label,
@@ -231,6 +324,9 @@ export function exportMonitoringKebersihanToExcel(
           isTaskChecked(monthData, task, d, 'shift1') ? '✓' : ''
         ),
       ]);
+      rowTones.push(idx % 2 === 1 ? 'zebra' : 'default');
+      cellTones[`${r1}:3`] = 'shift1';
+
       rows.push([
         '',
         '',
@@ -240,8 +336,18 @@ export function exportMonitoringKebersihanToExcel(
           isTaskChecked(monthData, task, d, 'shift2') ? '✓' : ''
         ),
       ]);
+      rowTones.push(idx % 2 === 1 ? 'zebra' : 'default');
+      cellTones[`${r2}:3`] = 'shift2';
+
+      // Merge No, Tugas Kebersihan, and Frekuensi vertically across S1 & S2
+      merges.push({ startRow: excelR1, startCol: 1, endRow: excelR2, endCol: 1 });
+      merges.push({ startRow: excelR1, startCol: 2, endRow: excelR2, endCol: 2 });
+      merges.push({ startRow: excelR1, startCol: 3, endRow: excelR2, endCol: 3 });
     });
 
+    // Paraf Supervisi (S1 & S2)
+    const parafR1 = rows.length;
+    const parafR2 = parafR1 + 1;
     rows.push([
       '',
       'Paraf Supervisi',
@@ -249,13 +355,28 @@ export function exportMonitoringKebersihanToExcel(
       'S1',
       ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).p1),
     ]);
+    rowTones.push('paraf');
+    cellTones[`${parafR1}:3`] = 'shift1';
+
     rows.push([
       '',
-      'Paraf Supervisi',
+      '',
       '',
       'S2',
       ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).p2),
     ]);
+    rowTones.push('paraf');
+    cellTones[`${parafR2}:3`] = 'shift2';
+    merges.push({
+      startRow: DATA_START_ROW + parafR1,
+      startCol: 1,
+      endRow: DATA_START_ROW + parafR2,
+      endCol: 3,
+    });
+
+    // Catatan (S1 & S2)
+    const noteR1 = rows.length;
+    const noteR2 = noteR1 + 1;
     rows.push([
       '',
       'Catatan',
@@ -263,30 +384,62 @@ export function exportMonitoringKebersihanToExcel(
       'S1',
       ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).n1),
     ]);
+    rowTones.push('note');
+    cellTones[`${noteR1}:3`] = 'shift1';
+
     rows.push([
       '',
-      'Catatan',
+      '',
       '',
       'S2',
       ...dayCols.map((d) => getBagianMetaEntry(monthData, bagian, d).n2),
     ]);
+    rowTones.push('note');
+    cellTones[`${noteR2}:3`] = 'shift2';
+    merges.push({
+      startRow: DATA_START_ROW + noteR1,
+      startCol: 1,
+      endRow: DATA_START_ROW + noteR2,
+      endCol: 3,
+    });
 
-    let sheetName = safeExcelSheetName(bagian.shortLabel);
-    let suffix = 2;
-    while (usedNames.has(sheetName)) {
-      sheetName = safeExcelSheetName(`${bagian.shortLabel} ${suffix}`);
-      suffix += 1;
-    }
-    usedNames.add(sheetName);
-
-    XLSX.utils.book_append_sheet(
-      wb,
-      XLSX.utils.aoa_to_sheet([header, ...rows]),
-      sheetName
-    );
+    sheets.push({
+      name: bagian.shortLabel,
+      title: `MONITORING KEBERSIHAN — ${bagian.title.toUpperCase()}`,
+      subtitle: `${GROUP_LABEL_BY_ID[bagian.group]} · Bulan ${monthLabel} · ${bagian.tasks.length} tugas · Format Harian (Tanggal 1–${daysCount})`,
+      columnCount: colCount,
+      headers: [['No', 'Tugas Kebersihan', 'Frekuensi', 'Shift', ...dayCols]],
+      rows,
+      rowTones,
+      cellTones,
+      merges,
+      columnAligns: [
+        'center',
+        'left',
+        'center',
+        'center',
+        ...dayCols.map(() => 'center' as const),
+      ],
+      columnWidthBounds: [
+        { min: 5, max: 6 },
+        { min: 30, max: 44 },
+        { min: 11, max: 16 },
+        { min: 6, max: 7 },
+        ...dayCols.map(() => ({ min: 4.5, max: 14 })),
+      ],
+      freezeCols: 4,
+      landscape: true,
+      smartStatusStyle: true,
+      footerNotes: [
+        'Keterangan: ✓ = Selesai dilaksanakan · S1 = Shift 1 · S2 = Shift 2',
+      ],
+    });
   }
 
-  XLSX.writeFile(wb, `Monitoring_Kebersihan_PerBagian_${monthData.monthKey}.xlsx`);
+  void exportStyledWorkbook(
+    `Monitoring_Kebersihan_PerBagian_${monthData.monthKey}.xlsx`,
+    sheets
+  );
 }
 
 export const MonitoringKebersihan: React.FC<MonitoringKebersihanProps> = ({
