@@ -14,7 +14,10 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { createInitialDaftarHarga } from '../data/daftarHargaCatalog';
+import {
+  createInitialDaftarHarga,
+  hydrateDaftarHargaItems,
+} from '../data/daftarHargaCatalog';
 import { createInitialHppLaukData } from '../data/hppLaukCatalog';
 import {
   createInitialHppNaskotPackages,
@@ -1200,7 +1203,9 @@ export async function loadOrSeedWorkspace(
       if (cfgType) existingConfigDocs.add(cfgType);
       if (!payload) continue;
       if (cfgType === 'daftar_harga' && Array.isArray(payload.items)) {
-        daftarHargaItems = payload.items as PriceListItem[];
+        daftarHargaItems = hydrateDaftarHargaItems(
+          payload.items as PriceListItem[]
+        );
       } else if (cfgType === 'hpp_sayuran' && Array.isArray(payload.recipes)) {
         hppSayuranRecipes = hydrateHppSayuranRecipes(payload.recipes as HppRecipe[]);
       } else if (cfgType === 'hpp_sambal' && payload.payload) {
@@ -1508,7 +1513,9 @@ export async function loadOrSeedWorkspace(
     const payload = cfgRaw?.data as Record<string, unknown> | undefined;
     if (!payload) continue;
     if (d.id === 'daftar_harga' && Array.isArray(payload.items)) {
-      daftarHargaItems = payload.items as PriceListItem[];
+      daftarHargaItems = hydrateDaftarHargaItems(
+        payload.items as PriceListItem[]
+      );
     } else if (d.id === 'hpp_sayuran' && Array.isArray(payload.recipes)) {
       hppSayuranRecipes = hydrateHppSayuranRecipes(
         payload.recipes as HppRecipe[]

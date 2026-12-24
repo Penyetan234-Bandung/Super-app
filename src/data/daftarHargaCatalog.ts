@@ -155,8 +155,183 @@ export const DEFAULT_DAFTAR_HARGA: PriceListItem[] = [
   { id: 'dh_152', name: 'Telur Asin', unit: 'butir', harga: 3333, porsi: null, note: '', linkedItemId: 'daging_16' },
   { id: 'dh_153', name: 'Bihun Singa', unit: 'Ball', harga: 77000, porsi: null, note: '' },
   { id: 'dh_154', name: 'Pasta Mie Bangladesh', unit: 'Kg', harga: 97000, porsi: null, note: '', linkedItemId: 'bumbu_15' },
+  // Sayuran (missing from catalog)
+  { id: 'dh_155', name: 'Genjer', unit: 'Kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_20' },
+  { id: 'dh_156', name: 'Jeruk Limau', unit: 'kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_25' },
+  { id: 'dh_157', name: 'Jengkol', unit: 'Kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_27' },
+  { id: 'dh_158', name: 'Kencur', unit: 'kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_35' },
+  { id: 'dh_159', name: 'Kentang', unit: 'kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_36' },
+  { id: 'dh_160', name: 'Kerupuk', unit: 'pcs', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_37' },
+  { id: 'dh_161', name: 'Leunca', unit: 'kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_44' },
+  { id: 'dh_162', name: 'Pete (Kupas)', unit: 'kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_48' },
+  { id: 'dh_163', name: 'Sawi Hijau', unit: 'ikat', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_50' },
+  { id: 'dh_164', name: 'Tespong', unit: 'kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_61' },
+  { id: 'dh_165', name: 'Poh Pohan', unit: 'Ikat', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_68' },
+  { id: 'dh_166', name: 'Kelapa Parut', unit: 'Kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_69' },
+  { id: 'dh_167', name: 'Buncis', unit: 'Kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_70' },
+  { id: 'dh_168', name: 'Selada bokor', unit: 'Kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_71' },
+  { id: 'dh_169', name: 'Pakcoy', unit: 'Kg', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_72' },
+  { id: 'dh_170', name: 'Bihun', unit: 'Pcs', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_73' },
+  { id: 'dh_171', name: 'Kerupuk Finna', unit: 'Pcs', harga: 0, porsi: null, note: 'Sayuran', linkedItemId: 'sayuran_74' },
+  // Buah dan Minuman (missing from catalog)
+  { id: 'dh_172', name: 'Jeruk Nipis (Minuman)', unit: 'Kg', harga: 0, porsi: null, note: 'Buah dan Minuman', linkedItemId: 'minuman_3' },
+  { id: 'dh_173', name: 'Lecy Kaleng', unit: 'Klg', harga: 0, porsi: null, note: 'Buah dan Minuman', linkedItemId: 'minuman_6' },
+  { id: 'dh_174', name: 'Nata De Coco', unit: 'Pack', harga: 0, porsi: null, note: 'Buah dan Minuman', linkedItemId: 'minuman_11' },
+  { id: 'dh_175', name: 'Yakult (Isi 5)', unit: 'Pcs', harga: 0, porsi: null, note: 'Buah dan Minuman', linkedItemId: 'minuman_16' },
+  { id: 'dh_176', name: 'Strawberry', unit: 'Kg', harga: 0, porsi: null, note: 'Buah dan Minuman', linkedItemId: 'minuman_17' },
+  // Daging dan Ikan (missing from catalog)
+  { id: 'dh_177', name: 'Asin cumi', unit: 'Kg', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_2' },
+  { id: 'dh_178', name: 'Peda', unit: 'ekor', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_12' },
+  { id: 'dh_179', name: 'Asin Jambal Ori', unit: 'Ptg', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_20' },
+  { id: 'dh_180', name: 'Ayam Paha', unit: 'Ptg', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_21' },
+  { id: 'dh_181', name: 'Ayam Dada', unit: 'Kg', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_23' },
+  { id: 'dh_182', name: 'Bebek Logistik', unit: 'Ekor', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_24' },
+  { id: 'dh_183', name: 'Daging Sapi', unit: 'Kg', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_27' },
+  { id: 'dh_184', name: 'Asin Kakap', unit: 'Kg', harga: 0, porsi: null, note: 'Daging dan Ikan', linkedItemId: 'daging_28' },
+  // Gudang (missing from catalog)
+  { id: 'dh_185', name: 'Max Creamer', unit: 'Pack', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_10' },
+  { id: 'dh_186', name: 'Sirup Marjan Melon Squash', unit: 'botol', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_15' },
+  { id: 'dh_187', name: 'Sirup Marjan Lecy Squash', unit: 'botol', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_16' },
+  { id: 'dh_188', name: 'Susu Carnation Evaporasi', unit: 'kaleng', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_18' },
+  { id: 'dh_189', name: 'Susu Tiga Sapi', unit: 'kaleng', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_21' },
+  { id: 'dh_190', name: 'Thai Tea ChatraMue Green Tea', unit: 'Pack', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_22' },
+  { id: 'dh_191', name: 'Thai Tea ChatraMue Brand', unit: 'Pack', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_23' },
+  { id: 'dh_192', name: 'Soun Singa', unit: 'Ball', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_32' },
+  { id: 'dh_193', name: 'Mie Indomie Kari', unit: 'Pcs', harga: 0, porsi: null, note: 'Gudang', linkedItemId: 'gudang_33' },
+  // Es & Soft Drink (missing from catalog)
+  { id: 'dh_194', name: 'Es Batu', unit: 'Bks', harga: 0, porsi: null, note: 'Es & Soft Drink', linkedItemId: 'es_softdrink_2' },
+  { id: 'dh_195', name: 'Le Mineral 600ml', unit: 'Btl', harga: 0, porsi: null, note: 'Es & Soft Drink', linkedItemId: 'es_softdrink_3' },
+  { id: 'dh_196', name: 'Teh Kotak', unit: 'Btl', harga: 0, porsi: null, note: 'Es & Soft Drink', linkedItemId: 'es_softdrink_5' },
+  { id: 'dh_197', name: 'Air Mineral Gelas', unit: 'Pcs', harga: 0, porsi: null, note: 'Es & Soft Drink', linkedItemId: 'es_softdrink_6' },
+  { id: 'dh_198', name: 'Cleo 220 ml isi 24', unit: 'Btl', harga: 0, porsi: null, note: 'Es & Soft Drink', linkedItemId: 'es_softdrink_7' },
+  // Supplies (all 58 catalog items)
+  { id: 'dh_199', name: 'Cup Sealer', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_1' },
+  { id: 'dh_200', name: 'Cup Sambal 25 ml (Isi 40)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_2' },
+  { id: 'dh_201', name: 'Mika Sambal', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_3' },
+  { id: 'dh_202', name: 'Daun Pisang', unit: 'ikat', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_4' },
+  { id: 'dh_203', name: 'Gelas Cup 16 Oz Oval (Isi 50)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_5' },
+  { id: 'dh_204', name: 'Gelas Cup 22 Oz Oval (Isi 50)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_6' },
+  { id: 'dh_205', name: 'Handglove', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_7' },
+  { id: 'dh_206', name: 'Karet', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_8' },
+  { id: 'dh_207', name: 'Kertas Minyak', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_9' },
+  { id: 'dh_208', name: 'Kertas Nasi', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_10' },
+  { id: 'dh_209', name: 'Kresek 15', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_11' },
+  { id: 'dh_210', name: 'Kresek 30', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_12' },
+  { id: 'dh_211', name: 'Kresek 24', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_13' },
+  { id: 'dh_212', name: 'Kresek 28 (isi 5)', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_14' },
+  { id: 'dh_213', name: 'Kresek 40 (isi 10)', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_15' },
+  { id: 'dh_214', name: 'Kresek 26', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_16' },
+  { id: 'dh_215', name: 'Kotak Take Away Coklat', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_17' },
+  { id: 'dh_216', name: 'Lilin', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_18' },
+  { id: 'dh_217', name: 'Mama Lemon', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_19' },
+  { id: 'dh_218', name: 'Mika Nasi Kotak (1 dus isi 30 isi 50)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_20' },
+  { id: 'dh_219', name: 'Mika ayam (Kecil)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_21' },
+  { id: 'dh_220', name: 'Diamond 15x30 (1kg)', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_22' },
+  { id: 'dh_221', name: 'Roll kasir', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_23' },
+  { id: 'dh_222', name: 'Plastik 10x20 (1/4)', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_24' },
+  { id: 'dh_223', name: 'Plastik 12x25 (1/2)', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_25' },
+  { id: 'dh_224', name: 'Plastik Bumbu 6 x 10', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_26' },
+  { id: 'dh_225', name: 'Plastik 1kg', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_27' },
+  { id: 'dh_226', name: 'Plastik 2 kg', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_28' },
+  { id: 'dh_227', name: 'Plastik Sampah 60x100', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_29' },
+  { id: 'dh_228', name: 'Plastic Wrap 20 cm', unit: 'Roll', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_30' },
+  { id: 'dh_229', name: 'Plastik Wrapping Jumbo', unit: 'Roll', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_31' },
+  { id: 'dh_230', name: 'Sabun Colek', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_32' },
+  { id: 'dh_231', name: 'Sabun Cuci Piring (Techno 5 lt) Dishwashing', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_33' },
+  { id: 'dh_232', name: 'Sabun Cuci Tangan (Techno 5 lt) Handsoap', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_34' },
+  { id: 'dh_233', name: 'Sabun Pembersih lantai (Techno 5 lt)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_35' },
+  { id: 'dh_234', name: 'Sabun Pembersih Kaca (Techno 5 lt) Glass', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_36' },
+  { id: 'dh_235', name: 'Daia detergent', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_37' },
+  { id: 'dh_236', name: 'Sedotan Besar Steril', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_38' },
+  { id: 'dh_237', name: 'Sedotan Kecil Steril', unit: 'Pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_39' },
+  { id: 'dh_238', name: 'Sendok Nasi Kotak (1 dus isi 1000 isi 20)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_40' },
+  { id: 'dh_239', name: 'Sikat Kawat', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_41' },
+  { id: 'dh_240', name: 'Spon Busa', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_42' },
+  { id: 'dh_241', name: 'Spon Kawat (Isi 12)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_43' },
+  { id: 'dh_242', name: 'Karbol', unit: 'Liter', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_44' },
+  { id: 'dh_243', name: 'Stella matic', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_45' },
+  { id: 'dh_244', name: 'Tissue Handtowel 24', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_46' },
+  { id: 'dh_245', name: 'Tissue Meja (Besar)', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_47' },
+  { id: 'dh_246', name: 'Tissue Meja (Kecil) 60', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_48' },
+  { id: 'dh_247', name: 'Tusuk gigi', unit: 'Pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_49' },
+  { id: 'dh_248', name: 'Tusuk gigi steril', unit: 'pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_50' },
+  { id: 'dh_249', name: 'Tusuk Sate', unit: 'Pack', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_51' },
+  { id: 'dh_250', name: 'Mika plastik 3 gx (Isi 50) Sedang', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_52' },
+  { id: 'dh_251', name: 'Doubletip Busa', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_53' },
+  { id: 'dh_252', name: 'Vixal', unit: 'Btl', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_54' },
+  { id: 'dh_253', name: 'Kotak Bsr PYT 700', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_55' },
+  { id: 'dh_254', name: 'Kotak Kcl PYT 1,600', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_56' },
+  { id: 'dh_255', name: 'Krts Nasi Logo 3,000', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_57' },
+  { id: 'dh_256', name: 'Kotak Spesial 800', unit: 'pcs', harga: 0, porsi: null, note: 'Supplies', linkedItemId: 'supplies_58' },
+  // Bumbu (missing from catalog)
+  { id: 'dh_257', name: 'Sambal Penyet Ijo', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_6' },
+  { id: 'dh_258', name: 'Sambal Penyet Merah', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_7' },
+  { id: 'dh_259', name: 'Sambal Padang Ijo', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_8' },
+  { id: 'dh_260', name: 'Sambal Padang Merah', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_9' },
+  { id: 'dh_261', name: 'Sambal Mentah Kecombrang', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_10' },
+  { id: 'dh_262', name: 'Sambal Terasi Mentah', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_11' },
+  { id: 'dh_263', name: 'Pasta Nasi Goreng', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_12' },
+  { id: 'dh_264', name: 'Pasta gulai', unit: 'Kg', harga: 0, porsi: null, note: 'Bumbu', linkedItemId: 'bumbu_16' },
+  // Gas & Arang (all 3 catalog items)
+  { id: 'dh_265', name: 'Gas', unit: 'tabung', harga: 0, porsi: null, note: 'Gas & Arang', linkedItemId: 'gas_arang_1' },
+  { id: 'dh_266', name: 'Batu Bakaran', unit: 'Biji', harga: 0, porsi: null, note: 'Gas & Arang', linkedItemId: 'gas_arang_2' },
+  { id: 'dh_267', name: 'Batu Bakaran Putih', unit: 'kg', harga: 0, porsi: null, note: 'Gas & Arang', linkedItemId: 'gas_arang_3' },
+  // Bahan baku mentah dari katalog HPP
+  { id: 'dh_268', name: 'Ayam Fillet', unit: 'kg', harga: 0, porsi: null, note: 'HPP Sayuran' },
+  { id: 'dh_269', name: 'Bumbu Pepes', unit: 'sdm', harga: 0, porsi: null, note: 'HPP Sayuran' },
+  { id: 'dh_270', name: 'Pala', unit: 'kg', harga: 0, porsi: null, note: 'HPP Sambal' },
+  { id: 'dh_271', name: 'Minyak Jelantah', unit: 'liter', harga: 0, porsi: null, note: 'HPP Sambal' },
+  { id: 'dh_272', name: 'Biang Ayam Ketumbar', unit: 'kg', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_273', name: 'Kremesan ayam', unit: 'kg', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_274', name: 'Pasta Rendang', unit: 'kg', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_275', name: 'Bumbu kuning', unit: 'paket', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_276', name: 'Jagung Pipil 1.250gr', unit: 'kaleng', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_277', name: 'Air kelapa', unit: 'liter', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_278', name: 'Tempe gembus', unit: 'kg', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_279', name: 'Biang rendaman tempe', unit: 'kg', harga: 0, porsi: null, note: 'HPP Lauk' },
+  { id: 'dh_280', name: 'Ikan Sepat', unit: 'kg', harga: 0, porsi: null, note: 'HPP Lauk' },
 ];
 
 export function createInitialDaftarHarga(): PriceListItem[] {
   return DEFAULT_DAFTAR_HARGA.map((item) => ({ ...item }));
+}
+
+/**
+ * Ensures previously saved daftar harga lists automatically receive
+ * newly added master catalog and HPP raw ingredient items without
+ * overwriting saved prices, overrides, notes, or custom user entries.
+ */
+export function hydrateDaftarHargaItems(
+  savedItems: PriceListItem[]
+): PriceListItem[] {
+  if (!Array.isArray(savedItems) || savedItems.length === 0) {
+    return createInitialDaftarHarga();
+  }
+
+  const existingIds = new Set<string>();
+  const existingLinkedIds = new Set<string>();
+  const existingNames = new Set<string>();
+
+  for (const item of savedItems) {
+    if (item.id) existingIds.add(item.id);
+    if (item.linkedItemId) existingLinkedIds.add(item.linkedItemId);
+    const normalizedName = item.name?.trim().toLowerCase();
+    if (normalizedName) existingNames.add(normalizedName);
+  }
+
+  const additions: PriceListItem[] = [];
+  for (const def of DEFAULT_DAFTAR_HARGA) {
+    if (existingIds.has(def.id)) continue;
+    if (def.linkedItemId && existingLinkedIds.has(def.linkedItemId)) continue;
+    const normalizedName = def.name.trim().toLowerCase();
+    if (normalizedName && existingNames.has(normalizedName)) continue;
+
+    additions.push({ ...def });
+    existingIds.add(def.id);
+    if (def.linkedItemId) existingLinkedIds.add(def.linkedItemId);
+    if (normalizedName) existingNames.add(normalizedName);
+  }
+
+  if (additions.length === 0) return savedItems;
+  return [...savedItems, ...additions];
 }

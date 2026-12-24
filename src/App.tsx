@@ -99,7 +99,10 @@ import {
   getTodayISO,
   hydrateSheetCatalog,
 } from './data/catalog';
-import { createInitialDaftarHarga } from './data/daftarHargaCatalog';
+import {
+  createInitialDaftarHarga,
+  hydrateDaftarHargaItems,
+} from './data/daftarHargaCatalog';
 import { createInitialHppLaukData } from './data/hppLaukCatalog';
 import {
   createInitialHppNaskotPackages,
@@ -344,7 +347,7 @@ function loadDaftarHarga(): PriceListItem[] {
     if (raw) {
       const parsed = JSON.parse(raw) as PriceListItem[];
       if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+        return hydrateDaftarHargaItems(parsed);
       }
     }
   } catch {
@@ -1006,7 +1009,7 @@ export default function App() {
         setMatangSambalStore(loaded.matangSambalStore);
         setKaryawanRusakStore(loaded.karyawanRusakStore);
         setMonitoringStokStore(loaded.monitoringStokStore);
-        setDaftarHargaItems(loaded.daftarHargaItems);
+        setDaftarHargaItems(hydrateDaftarHargaItems(loaded.daftarHargaItems));
         setHppSayuranRecipes(loaded.hppSayuranRecipes);
         setHppSambalData(loaded.hppSambalData);
         setHppLaukData(loaded.hppLaukData);
