@@ -2,9 +2,26 @@ import type { Alignment, Borders, Fill, Font, Worksheet } from 'exceljs';
 
 export type ExcelCell = string | number | boolean | null | undefined;
 
+export interface ExcelCellStyleOverride {
+  /** ARGB hex fill color, e.g. 'FFEF4444' */
+  fill?: string;
+  /** ARGB hex font color, e.g. 'FFFFFFFF' */
+  fontColor?: string;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
+}
+
 export interface ExcelSheetSpec {
   name: string;
   rows: ExcelCell[][];
+  /** Optional per-cell visual override (0-indexed raw row and column coordinates). */
+  cellStyleResolver?: (
+    rowIndex: number,
+    colIndex: number,
+    value: ExcelCell
+  ) => ExcelCellStyleOverride | undefined;
+  /** Optional extra merged ranges (1-indexed Excel coordinates). */
+  merges?: StyledExcelMerge[];
 }
 
 export interface StyledExcelMerge {
@@ -932,6 +949,28 @@ export function exportRowsToExcel(
 
             applyTone(cell, cellTone, align);
 
+            const override = sheet.cellStyleResolver?.(rIdx, c, val);
+            if (override) {
+              if (override.fill) {
+                cell.fill = solidFill(override.fill);
+              }
+              if (override.fontColor !== undefined || override.bold !== undefined) {
+                cell.font = {
+                  ...(cell.font ?? {}),
+                  ...(override.fontColor !== undefined
+                    ? { color: { argb: override.fontColor } }
+                    : {}),
+                  ...(override.bold !== undefined ? { bold: override.bold } : {}),
+                };
+              }
+              if (override.align) {
+                cell.alignment = {
+                  ...(cell.alignment ?? {}),
+                  horizontal: override.align,
+                };
+              }
+            }
+
             if (typeof val === 'number') {
               cell.numFmt =
                 colNumFmts[c] ?? (Number.isInteger(val) ? '#,##0' : '#,##0.##');
@@ -939,6 +978,13 @@ export function exportRowsToExcel(
           }
           dataRowStripe += 1;
         });
+
+        // Apply any explicit worksheet merges before auto-fitting columns
+        if (sheet.merges && sheet.merges.length > 0) {
+          for (const merge of sheet.merges) {
+            ws.mergeCells(merge.startRow, merge.startCol, merge.endRow, merge.endCol);
+          }
+        }
 
         // Auto-fit columns and rows
         autoFitWorksheetColumnsAndRows(ws, colCount, {

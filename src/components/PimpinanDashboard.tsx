@@ -35,7 +35,12 @@ import {
   PimpinanPayrollMonthData,
   PimpinanPayrollStore,
 } from '../types';
-import { ExcelCell, exportRowsToExcel } from '../utils/excel';
+import {
+  ExcelCell,
+  ExcelCellStyleOverride,
+  StyledExcelMerge,
+  exportRowsToExcel,
+} from '../utils/excel';
 import { formatRupiah, parseRupiahInput } from '../utils/format';
 import { PimpinanJadwalSifPanel } from './PimpinanJadwalSifPanel';
 import { PimpinanRingkasanPanel } from './PimpinanRingkasanPanel';
@@ -129,6 +134,26 @@ const ABSEN_LEGEND: Array<{
     chipClass: 'bg-rose-900 text-white border-rose-950',
   },
 ];
+
+const ABSEN_EXCEL_STYLE: Record<AbsensiStatusCode, ExcelCellStyleOverride> = {
+  '': { fill: 'FFFFFFFF', fontColor: 'FF334155', bold: false, align: 'center' },
+  OFF: { fill: 'FFEF4444', fontColor: 'FFFFFFFF', bold: true, align: 'center' },
+  IZIN: { fill: 'FFA855F7', fontColor: 'FFFFFFFF', bold: true, align: 'center' },
+  SD: { fill: 'FF6EE7B7', fontColor: 'FF0F172A', bold: true, align: 'center' },
+  SND: { fill: 'FF7DD3FC', fontColor: 'FF0F172A', bold: true, align: 'center' },
+  ALFA: { fill: 'FF475569', fontColor: 'FFFFFFFF', bold: true, align: 'center' },
+  CUTI: { fill: 'FFFDE047', fontColor: 'FF0F172A', bold: true, align: 'center' },
+  SO: { fill: 'FFFB923C', fontColor: 'FF020617', bold: true, align: 'center' },
+  BM: { fill: 'FFE2E8F0', fontColor: 'FF334155', bold: true, align: 'center' },
+  KLR: { fill: 'FF881337', fontColor: 'FFFFFFFF', bold: true, align: 'center' },
+};
+
+const ABSEN_LEMBUR_EXCEL_STYLE: ExcelCellStyleOverride = {
+  fill: 'FFE0F2FE',
+  fontColor: 'FF0C4A6E',
+  bold: true,
+  align: 'center',
+};
 
 function getAbsenCellClass(code: AbsensiStatusCode): string {
   return (
@@ -447,31 +472,96 @@ export function exportPimpinanPayrollToExcel(
   const dayCols = Array.from({ length: data.absensi.daysInMonth }, (_, i) => i + 1);
   const { byEmpDay: lemburByEmpDay, totalByEmp: lemburTotalByEmp } =
     buildLemburLookup(data.absensi, data.monthKey);
-  const absenRows: ExcelCell[][] = [
+  const absenColCount = 3 + dayCols.length + 1;
+  const absenCellStyles = new Map<string, ExcelCellStyleOverride>();
+  const absenMerges: StyledExcelMerge[] = [];
+
+  const absenHeaderRows: ExcelCell[][] = [
     ['REKAP ABSENSI KARYAWAN — PENYETAN 234'],
     ['Periode', data.absensi.periodLabel || formatMonthLabel(data.monthKey)],
     [],
     ['No', 'Nama Karyawan', 'Bagian', ...dayCols, 'Total Lembur (Jam)'],
-    ...data.employees.map((e, idx) => {
-      const empKey = e.nama.trim().toUpperCase();
-      const dayMap = lemburByEmpDay.get(empKey);
-      const totalLembur = lemburTotalByEmp.get(empKey) ?? e.cntLembur;
-      return [
-        idx + 1,
-        e.nama,
-        e.bagian,
-        ...dayCols.map((d) => {
-          const status = data.absensi.grid[e.id]?.[String(d)] || '';
-          const lbr = dayMap?.get(d)?.hours ?? 0;
-          if (lbr > 0) {
-            const label = formatLemburHours(lbr);
-            return status ? `${status} (${label})` : label;
-          }
-          return status;
-        }),
-        totalLembur || '',
-      ];
-    }),
+  ];
+  const absenDataStartRow = absenHeaderRows.length;
+
+  const absenDataRows: ExcelCell[][] = data.employees.map((e, idx) => {
+    const rIdx = absenDataStartRow + idx;
+    const empKey = e.nama.trim().toUpperCase();
+    const dayMap = lemburByEmpDay.get(empKey);
+    const totalLembur = lemburTotalByEmp.get(empKey) ?? e.cntLembur;
+    const dayCells = dayCols.map((d, dIdx) => {
+      const cIdx = 3 + dIdx;
+      const status = data.absensi.grid[e.id]?.[String(d)] || '';
+      const lbr = dayMap?.get(d)?.hours ?? 0;
+      if (status) {
+        const style = ABSEN_EXCEL_STYLE[status];
+        if (style) {
+          absenCellStyles.set(`${rIdx}:${cIdx}`, style);
+        }
+      } else if (lbr > 0) {
+        absenCellStyles.set(`${rIdx}:${cIdx}`, ABSEN_LEMBUR_EXCEL_STYLE);
+      } else {
+        absenCellStyles.set(`${rIdx}:${cIdx}`, ABSEN_EXCEL_STYLE['']);
+      }
+      if (lbr > 0) {
+        const label = formatLemburHours(lbr);
+        return status ? `${status} (${label})` : label;
+      }
+      return status;
+    });
+    absenCellStyles.set(`${rIdx}:${3 + dayCols.length}`, { align: 'center' });
+    return [idx + 1, e.nama, e.bagian, ...dayCells, totalLembur || ''];
+  });
+
+  // Compact color-coded legend block matching ABSEN_LEGEND + Lembur (Jam)
+  const legendItems: Array<{ label: string; style: ExcelCellStyleOverride }> = [
+    ...ABSEN_LEGEND.map((item) => ({
+      label: item.label,
+      style: ABSEN_EXCEL_STYLE[item.code],
+    })),
+    { label: 'Lembur (Jam)', style: ABSEN_LEMBUR_EXCEL_STYLE },
+  ];
+  const legendPerRow = 6;
+  const legendSpan = Math.max(2, Math.floor(absenColCount / legendPerRow));
+  const legendRowGroups = [
+    legendItems.slice(0, legendPerRow),
+    legendItems.slice(legendPerRow),
+  ].filter((group) => group.length > 0);
+
+  const absenLegendRows: ExcelCell[][] = [[], ['KETERANGAN WARNA ABSEN']];
+  const legendBaseRow = absenDataStartRow + absenDataRows.length + absenLegendRows.length;
+
+  legendRowGroups.forEach((group, gIdx) => {
+    const rIdx = legendBaseRow + gIdx;
+    const row: ExcelCell[] = new Array(absenColCount).fill('');
+    group.forEach((item, iIdx) => {
+      const startCol = iIdx * legendSpan;
+      const endCol = Math.min(absenColCount - 1, startCol + legendSpan - 1);
+      if (startCol >= absenColCount) return;
+      row[startCol] = item.label;
+      for (let c = startCol; c <= endCol; c += 1) {
+        absenCellStyles.set(`${rIdx}:${c}`, {
+          ...item.style,
+          bold: item.label === 'Hadir' ? false : true,
+          align: 'center',
+        });
+      }
+      if (endCol > startCol) {
+        absenMerges.push({
+          startRow: rIdx + 1,
+          startCol: startCol + 1,
+          endRow: rIdx + 1,
+          endCol: endCol + 1,
+        });
+      }
+    });
+    absenLegendRows.push(row);
+  });
+
+  const absenRows: ExcelCell[][] = [
+    ...absenHeaderRows,
+    ...absenDataRows,
+    ...absenLegendRows,
   ];
 
   const lemburIzinRows: ExcelCell[][] = [
@@ -500,7 +590,13 @@ export function exportPimpinanPayrollToExcel(
 
   exportRowsToExcel(`pimpinan-gaji-penyetan234-${data.monthKey}.xlsx`, [
     { name: 'Draft Gaji', rows: draftRows },
-    { name: 'Rekap Absensi', rows: absenRows },
+    {
+      name: 'Rekap Absensi',
+      rows: absenRows,
+      cellStyleResolver: (rowIndex, colIndex) =>
+        absenCellStyles.get(`${rowIndex}:${colIndex}`),
+      merges: absenMerges,
+    },
     { name: 'Lembur & Izin Sakit', rows: lemburIzinRows },
     { name: 'Jadwal Sif', rows: buildJadwalSifExcelRows(data, 'all') },
   ]);
