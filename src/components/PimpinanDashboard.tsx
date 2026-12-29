@@ -173,6 +173,100 @@ function fmtNum(val: number): string {
   return new Intl.NumberFormat('id-ID').format(Math.round(val));
 }
 
+function parseLemburDay(
+  rawTanggal: string,
+  monthKey: string,
+  daysInMonth: number
+): number | null {
+  const trimmed = rawTanggal.trim();
+  if (!trimmed) return null;
+
+  const [mkYearStr, mkMonthStr] = monthKey.split('-');
+  const mkYear = Number(mkYearStr);
+  const mkMonth = Number(mkMonthStr);
+
+  // ISO format: YYYY-MM-DD or YYYY/MM/DD
+  const isoMatch = /^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/.exec(trimmed);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (mkYear && y !== mkYear) return null;
+    if (mkMonth && m !== mkMonth) return null;
+    return d >= 1 && d <= daysInMonth ? d : null;
+  }
+
+  // Indonesian format: DD/MM/YYYY, D/M/YY, DD-MM-YYYY, or DD/MM
+  const idMatch = /^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2,4}))?$/.exec(trimmed);
+  if (idMatch) {
+    const d = Number(idMatch[1]);
+    const m = Number(idMatch[2]);
+    const yRaw = idMatch[3];
+    if (yRaw) {
+      const y = yRaw.length === 2 ? 2000 + Number(yRaw) : Number(yRaw);
+      if (mkYear && y !== mkYear) return null;
+    }
+    if (mkMonth && m !== mkMonth) return null;
+    return d >= 1 && d <= daysInMonth ? d : null;
+  }
+
+  // Plain day number (e.g. "22")
+  const dayOnly = /^(\d{1,2})$/.exec(trimmed);
+  if (dayOnly) {
+    const d = Number(dayOnly[1]);
+    return d >= 1 && d <= daysInMonth ? d : null;
+  }
+
+  return null;
+}
+
+function formatLemburHours(hours: number): string {
+  const rounded = Math.round(hours * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : String(rounded);
+}
+
+interface LemburDayEntry {
+  hours: number;
+  notes: string[];
+}
+
+function buildLemburLookup(
+  absensi: PimpinanPayrollMonthData['absensi'],
+  monthKey: string
+): {
+  byEmpDay: Map<string, Map<number, LemburDayEntry>>;
+  totalByEmp: Map<string, number>;
+} {
+  const byEmpDay = new Map<string, Map<number, LemburDayEntry>>();
+  const totalByEmp = new Map<string, number>();
+
+  for (const row of absensi.lemburRows) {
+    const empKey = row.namaKaryawan.trim().toUpperCase();
+    const hours = Number(row.durasiJam) || 0;
+    if (!empKey || hours <= 0) continue;
+
+    totalByEmp.set(
+      empKey,
+      Math.round(((totalByEmp.get(empKey) ?? 0) + hours) * 10) / 10
+    );
+
+    const day = parseLemburDay(row.tanggal, monthKey, absensi.daysInMonth);
+    if (day === null) continue;
+
+    let dayMap = byEmpDay.get(empKey);
+    if (!dayMap) {
+      dayMap = new Map<number, LemburDayEntry>();
+      byEmpDay.set(empKey, dayMap);
+    }
+    const existing = dayMap.get(day) ?? { hours: 0, notes: [] };
+    existing.hours = Math.round((existing.hours + hours) * 10) / 10;
+    if (row.alasan.trim()) existing.notes.push(row.alasan.trim());
+    dayMap.set(day, existing);
+  }
+
+  return { byEmpDay, totalByEmp };
+}
+
 export function exportPimpinanPayrollToExcel(
   data: PimpinanPayrollMonthData
 ): void {
@@ -288,17 +382,33 @@ export function exportPimpinanPayrollToExcel(
   ];
 
   const dayCols = Array.from({ length: data.absensi.daysInMonth }, (_, i) => i + 1);
+  const { byEmpDay: lemburByEmpDay, totalByEmp: lemburTotalByEmp } =
+    buildLemburLookup(data.absensi, data.monthKey);
   const absenRows: ExcelCell[][] = [
     ['REKAP ABSENSI KARYAWAN — PENYETAN 234'],
     ['Periode', data.absensi.periodLabel || formatMonthLabel(data.monthKey)],
     [],
-    ['No', 'Nama Karyawan', 'Bagian', ...dayCols],
-    ...data.employees.map((e, idx) => [
-      idx + 1,
-      e.nama,
-      e.bagian,
-      ...dayCols.map((d) => data.absensi.grid[e.id]?.[String(d)] || ''),
-    ]),
+    ['No', 'Nama Karyawan', 'Bagian', ...dayCols, 'Total Lembur (Jam)'],
+    ...data.employees.map((e, idx) => {
+      const empKey = e.nama.trim().toUpperCase();
+      const dayMap = lemburByEmpDay.get(empKey);
+      const totalLembur = lemburTotalByEmp.get(empKey) ?? e.cntLembur;
+      return [
+        idx + 1,
+        e.nama,
+        e.bagian,
+        ...dayCols.map((d) => {
+          const status = data.absensi.grid[e.id]?.[String(d)] || '';
+          const lbr = dayMap?.get(d)?.hours ?? 0;
+          if (lbr > 0) {
+            const label = formatLemburHours(lbr);
+            return status ? `${status} (${label})` : label;
+          }
+          return status;
+        }),
+        totalLembur || '',
+      ];
+    }),
   ];
 
   const lemburIzinRows: ExcelCell[][] = [
@@ -338,26 +448,53 @@ const NumCell: React.FC<{
   onChange: (next: number) => void;
   className?: string;
   placeholder?: string;
-}> = ({ value, onChange, className = '', placeholder = '-' }) => {
+  allowDecimal?: boolean;
+}> = ({
+  value,
+  onChange,
+  className = '',
+  placeholder = '-',
+  allowDecimal = false,
+}) => {
   const [focused, setFocused] = useState(false);
   const [draft, setDraft] = useState('');
 
   return (
     <input
       type="text"
-      inputMode="numeric"
-      value={focused ? draft : value === 0 ? '' : fmtNum(value)}
+      inputMode={allowDecimal ? 'decimal' : 'numeric'}
+      value={
+        focused
+          ? draft
+          : value === 0
+            ? ''
+            : allowDecimal
+              ? formatLemburHours(value)
+              : fmtNum(value)
+      }
       placeholder={placeholder}
       onFocus={() => {
         setFocused(true);
-        setDraft(value === 0 ? '' : String(Math.round(value)));
+        setDraft(
+          value === 0
+            ? ''
+            : allowDecimal
+              ? String(value)
+              : String(Math.round(value))
+        );
       }}
       onBlur={() => {
         setFocused(false);
       }}
       onChange={(e) => {
-        setDraft(e.target.value);
-        onChange(parseRupiahInput(e.target.value));
+        const raw = e.target.value;
+        setDraft(raw);
+        if (allowDecimal) {
+          const parsed = Number(raw.replace(',', '.'));
+          onChange(Number.isFinite(parsed) && parsed >= 0 ? parsed : 0);
+        } else {
+          onChange(parseRupiahInput(raw));
+        }
       }}
       className={`w-full min-w-[74px] px-1.5 py-1 text-right font-mono text-[11px] tabular-nums bg-transparent rounded border border-transparent hover:border-slate-300 focus:border-teal-600 focus:bg-white outline-none ${className}`}
     />
@@ -1124,6 +1261,11 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
     }
     return { sakit, izin, alfa };
   }, [monthData.absensi.izinSakitRows]);
+
+  const { byEmpDay: lemburByEmpDay, totalByEmp: lemburTotalByEmp } = useMemo(
+    () => buildLemburLookup(monthData.absensi, monthKey),
+    [monthData.absensi, monthKey]
+  );
 
   const employeeNameSuggestions = useMemo<EmployeeNameSuggestion[]>(() => {
     const map = new Map<string, EmployeeNameSuggestion>();
@@ -3446,6 +3588,9 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                   </button>
                 );
               })}
+              <span className="inline-flex items-center px-2.5 sm:px-3 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg border border-sky-300 bg-sky-100 text-sky-900 whitespace-nowrap">
+                Lembur (Jam)
+              </span>
             </div>
           </div>
 
@@ -3567,7 +3712,11 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                             Lembur/Jam
                           </div>
                           <div className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                            {emp.cntLembur} jam
+                            {formatLemburHours(
+                              lemburTotalByEmp.get(emp.nama.trim().toUpperCase()) ??
+                                emp.cntLembur
+                            )}{' '}
+                            jam
                           </div>
                         </div>
                         <label className="py-1 flex flex-col items-center">
@@ -3609,21 +3758,44 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                           (_, i) => {
                             const day = i + 1;
                             const st = empGrid[String(day)] ?? '';
+                            const lemburEntry = lemburByEmpDay
+                              .get(emp.nama.trim().toUpperCase())
+                              ?.get(day);
+                            const lemburHours = lemburEntry?.hours ?? 0;
+                            const lemburLabel =
+                              lemburHours > 0
+                                ? formatLemburHours(lemburHours)
+                                : '';
+                            const hasOnlyLembur = !st && lemburHours > 0;
+                            const lemburTitle =
+                              lemburHours > 0
+                                ? ` · Lembur ${formatLemburHours(lemburHours)} jam${
+                                    lemburEntry?.notes.length
+                                      ? ` (${lemburEntry.notes.join(', ')})`
+                                      : ''
+                                  }`
+                                : '';
                             return (
                               <button
                                 key={day}
                                 type="button"
                                 onClick={() => handleToggleAbsenCell(emp.id, day)}
-                                title={`${emp.nama} · Tgl ${day}: ${getAbsenStatusLabel(st)}`}
-                                className={`min-h-[48px] rounded-lg border border-slate-200 flex flex-col items-center justify-center p-1 transition-colors ${getAbsenCellClass(
-                                  st
-                                )}`}
+                                title={`${emp.nama} · Tgl ${day}: ${getAbsenStatusLabel(st)}${lemburTitle}`}
+                                className={`min-h-[48px] rounded-lg border flex flex-col items-center justify-center p-1 transition-colors ${
+                                  hasOnlyLembur
+                                    ? 'border-sky-300 bg-sky-100 text-sky-900 font-bold'
+                                    : `border-slate-200 ${getAbsenCellClass(st)}`
+                                }`}
                               >
                                 <span className="font-mono text-[11px] font-bold leading-none">
                                   {day}
                                 </span>
                                 <span className="mt-1 text-[9px] font-bold leading-none truncate max-w-full">
-                                  {st || 'H'}
+                                  {hasOnlyLembur
+                                    ? lemburLabel
+                                    : lemburLabel
+                                      ? `${st}/${lemburLabel}`
+                                      : st || 'H'}
                                 </span>
                               </button>
                             );
@@ -3730,6 +3902,24 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                           (_, i) => {
                             const day = i + 1;
                             const st = empGrid[String(day)] ?? '';
+                            const empKey = emp.nama.trim().toUpperCase();
+                            const lemburEntry = lemburByEmpDay
+                              .get(empKey)
+                              ?.get(day);
+                            const lemburHours = lemburEntry?.hours ?? 0;
+                            const lemburLabel =
+                              lemburHours > 0
+                                ? formatLemburHours(lemburHours)
+                                : '';
+                            const hasOnlyLembur = !st && lemburHours > 0;
+                            const lemburTitle =
+                              lemburHours > 0
+                                ? ` · Lembur ${formatLemburHours(lemburHours)} jam${
+                                    lemburEntry?.notes.length
+                                      ? ` (${lemburEntry.notes.join(', ')})`
+                                      : ''
+                                  }`
+                                : '';
                             return (
                               <td
                                 key={day}
@@ -3740,12 +3930,25 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                                   onClick={() =>
                                     handleToggleAbsenCell(emp.id, day)
                                   }
-                                  title={`${emp.nama} · Tgl ${day}: ${getAbsenStatusLabel(st)}`}
-                                  className={`w-full h-6 px-0.5 text-[9px] leading-none flex items-center justify-center transition-colors cursor-pointer ${getAbsenCellClass(
-                                    st
-                                  )}`}
+                                  title={`${emp.nama} · Tgl ${day}: ${getAbsenStatusLabel(st)}${lemburTitle}`}
+                                  className={`w-full h-6 px-0.5 text-[9px] leading-none flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                                    hasOnlyLembur
+                                      ? 'bg-sky-100 text-sky-900 font-bold hover:bg-sky-200/80'
+                                      : getAbsenCellClass(st)
+                                  }`}
                                 >
-                                  {st === 'OFF' ? '' : st}
+                                  {hasOnlyLembur ? (
+                                    <span className="font-mono">{lemburLabel}</span>
+                                  ) : (
+                                    <>
+                                      {st !== 'OFF' && st && <span>{st}</span>}
+                                      {lemburLabel && (
+                                        <span className="font-mono text-[8px] leading-none opacity-95">
+                                          {lemburLabel}
+                                        </span>
+                                      )}
+                                    </>
+                                  )}
                                 </button>
                               </td>
                             );
@@ -3755,7 +3958,10 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                           {jmlKerja}
                         </td>
                         <td className="px-2 py-1 text-center font-mono tabular-nums text-slate-800 border-r border-slate-200">
-                          {emp.cntLembur}
+                          {formatLemburHours(
+                            lemburTotalByEmp.get(emp.nama.trim().toUpperCase()) ??
+                              emp.cntLembur
+                          )}
                         </td>
                         <td className="px-1 py-1 text-center">
                           <input
@@ -3943,6 +4149,7 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                         <td className="px-1.5 py-1.5">
                           <NumCell
                             value={row.durasiJam}
+                            allowDecimal
                             onChange={(v) =>
                               handleUpdateLemburRow(row.id, { durasiJam: v })
                             }
