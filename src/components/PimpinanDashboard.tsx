@@ -1,4 +1,5 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   BarChart3,
   Calendar,
@@ -446,6 +447,188 @@ const MobileTextField: React.FC<{
     />
   </label>
 );
+
+interface EmployeeNameSuggestion {
+  nama: string;
+  bagian?: string;
+}
+
+const EmployeeNameAutocomplete: React.FC<{
+  value: string;
+  suggestions: EmployeeNameSuggestion[];
+  onChange: (next: string) => void;
+  placeholder?: string;
+  className?: string;
+}> = ({ value, suggestions, onChange, placeholder, className = '' }) => {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [highlightIndex, setHighlightIndex] = useState(0);
+  const [coords, setCoords] = useState<{
+    top?: number;
+    bottom?: number;
+    left: number;
+    width: number;
+  } | null>(null);
+
+  const filtered = useMemo(() => {
+    const q = value.trim().toLowerCase();
+    const prefixMatches: EmployeeNameSuggestion[] = [];
+    const containsMatches: EmployeeNameSuggestion[] = [];
+
+    for (const s of suggestions) {
+      const lower = s.nama.toLowerCase();
+      if (!q) {
+        prefixMatches.push(s);
+      } else if (lower.startsWith(q)) {
+        prefixMatches.push(s);
+      } else if (lower.includes(q)) {
+        containsMatches.push(s);
+      }
+    }
+
+    return [...prefixMatches, ...containsMatches].slice(0, 8);
+  }, [value, suggestions]);
+
+  const updateCoords = () => {
+    const el = inputRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const estimatedHeight = Math.min(filtered.length, 8) * 34 + 12;
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const spaceAbove = rect.top;
+    const openUpward = spaceBelow < estimatedHeight && spaceAbove > spaceBelow;
+    const width = Math.max(rect.width, 200);
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    const left = Math.min(Math.max(8, rect.left), maxLeft);
+
+    if (openUpward) {
+      setCoords({
+        bottom: window.innerHeight - rect.top + 4,
+        left,
+        width,
+      });
+    } else {
+      setCoords({
+        top: rect.bottom + 4,
+        left,
+        width,
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    updateCoords();
+    const handlePosition = () => updateCoords();
+    window.addEventListener('scroll', handlePosition, true);
+    window.addEventListener('resize', handlePosition);
+    return () => {
+      window.removeEventListener('scroll', handlePosition, true);
+      window.removeEventListener('resize', handlePosition);
+    };
+  }, [open, filtered.length]);
+
+  useEffect(() => {
+    setHighlightIndex(0);
+  }, [value, open]);
+
+  const handleSelect = (nama: string) => {
+    onChange(nama);
+    setOpen(false);
+    inputRef.current?.blur();
+  };
+
+  const showMenu = open && filtered.length > 0 && coords !== null;
+
+  return (
+    <>
+      <input
+        ref={inputRef}
+        type="text"
+        value={value}
+        autoComplete="off"
+        placeholder={placeholder}
+        aria-autocomplete="list"
+        aria-expanded={showMenu}
+        onFocus={() => {
+          setOpen(true);
+          updateCoords();
+        }}
+        onBlur={() => setOpen(false)}
+        onChange={(e) => {
+          onChange(e.target.value);
+          if (!open) setOpen(true);
+        }}
+        onKeyDown={(e) => {
+          if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+            setOpen(true);
+            return;
+          }
+          if (!showMenu) return;
+          if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            setHighlightIndex((i) => (i + 1) % filtered.length);
+          } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            setHighlightIndex((i) => (i - 1 + filtered.length) % filtered.length);
+          } else if (e.key === 'Enter') {
+            const picked = filtered[highlightIndex];
+            if (picked) {
+              e.preventDefault();
+              handleSelect(picked.nama);
+            }
+          } else if (e.key === 'Escape') {
+            setOpen(false);
+          }
+        }}
+        className={className}
+      />
+      {showMenu &&
+        createPortal(
+          <ul
+            role="listbox"
+            style={{
+              position: 'fixed',
+              top: coords.top,
+              bottom: coords.bottom,
+              left: coords.left,
+              width: coords.width,
+            }}
+            className="z-[9999] max-h-60 overflow-y-auto rounded-lg border border-slate-300 bg-white py-1 shadow-lg"
+          >
+            {filtered.map((opt, i) => {
+              const isHighlighted = i === highlightIndex;
+              return (
+                <li
+                  key={opt.nama.toLowerCase()}
+                  role="option"
+                  aria-selected={isHighlighted}
+                  onMouseEnter={() => setHighlightIndex(i)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleSelect(opt.nama);
+                  }}
+                  className={`flex cursor-pointer items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] transition-colors ${
+                    isHighlighted
+                      ? 'bg-teal-50 text-teal-900'
+                      : 'text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="truncate font-semibold">{opt.nama}</span>
+                  {opt.bagian && (
+                    <span className="shrink-0 text-[10px] font-medium text-slate-400">
+                      {opt.bagian}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>,
+          document.body
+        )}
+    </>
+  );
+};
 
 export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
   monthKey,
@@ -941,6 +1124,35 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
     }
     return { sakit, izin, alfa };
   }, [monthData.absensi.izinSakitRows]);
+
+  const employeeNameSuggestions = useMemo<EmployeeNameSuggestion[]>(() => {
+    const map = new Map<string, EmployeeNameSuggestion>();
+    const add = (rawName: string, rawBagian?: string) => {
+      const nama = rawName.trim();
+      if (!nama) return;
+      const key = nama.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          nama,
+          bagian: rawBagian?.trim() || undefined,
+        });
+      }
+    };
+
+    for (const emp of monthData.employees) {
+      add(emp.nama, emp.bagian);
+    }
+    for (const m of Object.values(allMonthsStore)) {
+      for (const emp of m.employees) {
+        add(emp.nama, emp.bagian);
+      }
+    }
+    for (const row of monthData.absensi.lemburRows) {
+      add(row.namaKaryawan);
+    }
+
+    return Array.from(map.values());
+  }, [monthData.employees, allMonthsStore, monthData.absensi.lemburRows]);
 
   const slipRows = useMemo(() => {
     if (selectedSlipEmployeeId === 'all') return filteredRows;
@@ -3692,15 +3904,16 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                           />
                         </td>
                         <td className="px-2 py-1.5">
-                          <input
-                            type="text"
+                          <EmployeeNameAutocomplete
                             value={row.namaKaryawan}
-                            onChange={(e) =>
+                            suggestions={employeeNameSuggestions}
+                            placeholder="Ketik nama..."
+                            onChange={(next) =>
                               handleUpdateLemburRow(row.id, {
-                                namaKaryawan: e.target.value,
+                                namaKaryawan: next,
                               })
                             }
-                            className="w-full min-w-[130px] px-1.5 py-1 text-[11px] font-medium bg-transparent border border-transparent hover:border-slate-300 focus:border-teal-600 rounded outline-none"
+                            className="w-full min-w-[130px] px-1.5 py-1 text-[11px] font-medium bg-transparent border border-transparent hover:border-slate-300 focus:border-teal-600 focus:bg-white rounded outline-none"
                           />
                         </td>
                         <td className="px-1.5 py-1.5">
