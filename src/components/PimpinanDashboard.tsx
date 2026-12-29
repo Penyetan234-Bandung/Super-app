@@ -267,6 +267,69 @@ function buildLemburLookup(
   return { byEmpDay, totalByEmp };
 }
 
+function formatAbsenDate(day: number, monthKey: string): string {
+  const [y, m] = monthKey.split('-');
+  const dd = String(day).padStart(2, '0');
+  const mm = m ? m.padStart(2, '0') : '01';
+  return `${dd}/${mm}/${y || new Date().getFullYear()}`;
+}
+
+function isIzinSakitStatus(
+  status: AbsensiStatusCode | ''
+): status is 'IZIN' | 'SND' | 'SD' {
+  return status === 'IZIN' || status === 'SND' || status === 'SD';
+}
+
+function izinSakitFieldsForStatus(status: 'IZIN' | 'SND' | 'SD'): {
+  sakit: string;
+  izin: string;
+  alfa: string;
+} {
+  if (status === 'SND') return { sakit: 'SND', izin: '', alfa: '' };
+  if (status === 'SD') return { sakit: 'SD', izin: '', alfa: '' };
+  return { sakit: '', izin: 'Izin', alfa: '' };
+}
+
+function mergeIzinSakitWithGrid(
+  data: Pick<PimpinanPayrollMonthData, 'employees' | 'absensi'>,
+  monthKey: string
+): PimpinanIzinSakitRow[] {
+  const baseRows = data.absensi.izinSakitRows;
+  const existingKeys = new Set<string>();
+
+  for (const row of baseRows) {
+    const empKey = row.namaKaryawan.trim().toUpperCase();
+    const day = parseLemburDay(row.tanggal, monthKey, data.absensi.daysInMonth);
+    if (empKey && day !== null) {
+      existingKeys.add(`${empKey}::${day}`);
+    }
+  }
+
+  const additions: PimpinanIzinSakitRow[] = [];
+  for (const emp of data.employees) {
+    const empKey = emp.nama.trim().toUpperCase();
+    if (!empKey) continue;
+    const empGrid = data.absensi.grid[emp.id] ?? {};
+    for (let day = 1; day <= data.absensi.daysInMonth; day++) {
+      const st = empGrid[String(day)] ?? '';
+      if (!isIzinSakitStatus(st)) continue;
+      const key = `${empKey}::${day}`;
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      additions.push({
+        id: `izs_auto_${emp.id}_${day}`,
+        tanggal: formatAbsenDate(day, monthKey),
+        namaKaryawan: emp.nama,
+        ...izinSakitFieldsForStatus(st),
+        alasan: '',
+      });
+    }
+  }
+
+  if (additions.length === 0) return baseRows;
+  return [...baseRows, ...additions];
+}
+
 export function exportPimpinanPayrollToExcel(
   data: PimpinanPayrollMonthData
 ): void {
@@ -425,7 +488,7 @@ export function exportPimpinanPayrollToExcel(
     [],
     ['REKAP IZIN DAN SAKIT'],
     ['Tanggal', 'Nama Karyawan', 'Sakit', 'Izin', 'Alfa', 'Alasan'],
-    ...data.absensi.izinSakitRows.map((r) => [
+    ...mergeIzinSakitWithGrid(data, data.monthKey).map((r) => [
       r.tanggal,
       r.namaKaryawan,
       r.sakit,
@@ -1113,6 +1176,46 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
       } else {
         empRow[key] = nextStatus;
       }
+
+      let nextIzinSakitRows = prev.absensi.izinSakitRows;
+      const emp = prev.employees.find((e) => e.id === empId);
+      const empKey = emp?.nama.trim().toUpperCase() ?? '';
+      if (emp && empKey) {
+        const matchIdx = nextIzinSakitRows.findIndex(
+          (r) =>
+            r.namaKaryawan.trim().toUpperCase() === empKey &&
+            parseLemburDay(r.tanggal, monthKey, prev.absensi.daysInMonth) === day
+        );
+
+        if (isIzinSakitStatus(nextStatus)) {
+          const fields = izinSakitFieldsForStatus(nextStatus);
+          if (matchIdx >= 0) {
+            nextIzinSakitRows = nextIzinSakitRows.map((r, i) =>
+              i === matchIdx ? { ...r, ...fields } : r
+            );
+          } else {
+            nextIzinSakitRows = [
+              ...nextIzinSakitRows,
+              {
+                id: `izs_auto_${empId}_${day}`,
+                tanggal: formatAbsenDate(day, monthKey),
+                namaKaryawan: emp.nama,
+                ...fields,
+                alasan: '',
+              },
+            ];
+          }
+        } else if (isIzinSakitStatus(current) && matchIdx >= 0) {
+          nextIzinSakitRows = nextIzinSakitRows.filter(
+            (r) =>
+              !(
+                r.namaKaryawan.trim().toUpperCase() === empKey &&
+                parseLemburDay(r.tanggal, monthKey, prev.absensi.daysInMonth) === day
+              )
+          );
+        }
+      }
+
       return {
         ...prev,
         absensi: {
@@ -1121,6 +1224,7 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
             ...prev.absensi.grid,
             [empId]: empRow,
           },
+          izinSakitRows: nextIzinSakitRows,
         },
       };
     });
@@ -1220,25 +1324,67 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
     id: string,
     patch: Partial<PimpinanIzinSakitRow>
   ) => {
-    onUpdateMonthData(monthKey, (prev) => ({
-      ...prev,
-      absensi: {
-        ...prev.absensi,
-        izinSakitRows: prev.absensi.izinSakitRows.map((r) =>
+    onUpdateMonthData(monthKey, (prev) => {
+      const exists = prev.absensi.izinSakitRows.some((r) => r.id === id);
+      let nextRows: PimpinanIzinSakitRow[];
+      if (exists) {
+        nextRows = prev.absensi.izinSakitRows.map((r) =>
           r.id === id ? { ...r, ...patch } : r
-        ),
-      },
-    }));
+        );
+      } else {
+        const merged = mergeIzinSakitWithGrid(prev, monthKey);
+        const found = merged.find((r) => r.id === id);
+        if (!found) return prev;
+        nextRows = [...prev.absensi.izinSakitRows, { ...found, ...patch }];
+      }
+      return {
+        ...prev,
+        absensi: {
+          ...prev.absensi,
+          izinSakitRows: nextRows,
+        },
+      };
+    });
   };
 
   const handleDeleteIzinSakitRow = (id: string) => {
-    onUpdateMonthData(monthKey, (prev) => ({
-      ...prev,
-      absensi: {
-        ...prev.absensi,
-        izinSakitRows: prev.absensi.izinSakitRows.filter((r) => r.id !== id),
-      },
-    }));
+    onUpdateMonthData(monthKey, (prev) => {
+      const merged = mergeIzinSakitWithGrid(prev, monthKey);
+      const target = merged.find((r) => r.id === id);
+      let nextGrid = prev.absensi.grid;
+
+      if (target) {
+        const empKey = target.namaKaryawan.trim().toUpperCase();
+        const day = parseLemburDay(
+          target.tanggal,
+          monthKey,
+          prev.absensi.daysInMonth
+        );
+        const emp = prev.employees.find(
+          (e) => e.nama.trim().toUpperCase() === empKey
+        );
+        if (emp && day !== null) {
+          const curStatus = prev.absensi.grid[emp.id]?.[String(day)] ?? '';
+          if (isIzinSakitStatus(curStatus)) {
+            const empRow = { ...(prev.absensi.grid[emp.id] ?? {}) };
+            delete empRow[String(day)];
+            nextGrid = {
+              ...prev.absensi.grid,
+              [emp.id]: empRow,
+            };
+          }
+        }
+      }
+
+      return {
+        ...prev,
+        absensi: {
+          ...prev.absensi,
+          grid: nextGrid,
+          izinSakitRows: prev.absensi.izinSakitRows.filter((r) => r.id !== id),
+        },
+      };
+    });
   };
 
   const lemburTotalJam = useMemo(
@@ -1250,17 +1396,22 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
     [monthData.absensi.lemburRows]
   );
 
+  const displayIzinSakitRows = useMemo(
+    () => mergeIzinSakitWithGrid(monthData, monthKey),
+    [monthData, monthKey]
+  );
+
   const izinSakitTotals = useMemo(() => {
     let sakit = 0;
     let izin = 0;
     let alfa = 0;
-    for (const r of monthData.absensi.izinSakitRows) {
+    for (const r of displayIzinSakitRows) {
       if (r.sakit.trim()) sakit += 1;
       if (r.izin.trim()) izin += 1;
       if (r.alfa.trim()) alfa += 1;
     }
     return { sakit, izin, alfa };
-  }, [monthData.absensi.izinSakitRows]);
+  }, [displayIzinSakitRows]);
 
   const { byEmpDay: lemburByEmpDay, totalByEmp: lemburTotalByEmp } = useMemo(
     () => buildLemburLookup(monthData.absensi, monthKey),
@@ -4217,7 +4368,7 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
 
               {/* Mobile Izin & Sakit Cards */}
               <div className="md:hidden divide-y divide-slate-200/80">
-                {monthData.absensi.izinSakitRows.map((row) => (
+                {displayIzinSakitRows.map((row) => (
                   <div key={row.id} className="p-3.5 space-y-2.5 odd:bg-white even:bg-slate-50/75">
                     <div className="grid grid-cols-2 gap-2.5">
                       <MobileTextField
@@ -4314,7 +4465,7 @@ export const PimpinanDashboard: React.FC<PimpinanDashboardProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-200/80">
-                    {monthData.absensi.izinSakitRows.map((row) => (
+                    {displayIzinSakitRows.map((row) => (
                       <tr key={row.id} className="odd:bg-white even:bg-slate-50/85 hover:bg-sky-50/55 transition-colors">
                         <td className="px-2 py-1.5">
                           <input
